@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;">
+  <title>Great Architect of the Universe</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="wallet.css">
+</head>
+<body>
+  <div class="pixel-stage" id="pixelStage" aria-hidden="true"></div>
+  <!-- Top bar / navigation -->
+  <header class="topbar">
+
+    <nav class="menu" id="menu" aria-label="Main navigation" hidden>
+      <div class="liquid" id="liquid"></div>
+    </nav>
+
+    <div class="tb-controls">
+      <button class="tb-btn" data-win="min" title="Minimize"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>
+      <button class="tb-btn" data-win="max" title="Maximize"><svg viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9"/></svg></button>
+      <button class="tb-btn close" data-win="close" title="Close"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+    </div>
+  </header>
+
+  <!-- Lock screen -->
+  <section class="lock" id="lock">
+    <div class="lock-card" id="lockCard">
+      <img class="lock-logo" src="assets/logo.png" alt="">
+      <h1 id="lockTitle">Great Architect of the Universe</h1>
+      <p class="muted" id="lockSub">Enter your PIN to continue</p>
+      <div class="pin-dots" id="pinDots"></div>
+      <p class="lock-msg" id="lockMsg"></p>
+      <div class="keypad" id="keypad"></div>
+    </div>
+  </section>
+
+  <!-- App -->
+  <div class="shell" id="shell" hidden>
+    <main class="content" id="content"></main>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+  <script src="icons.js"></script>
+  <script src="coins.js"></script>
+  <script src="pixels.js"></script>
+  <script src="app.js"></script>
+  <script src="wallet-ui.js"></script>
+  <script src="qmenu.js"></script>
+  <script src="fancy-select.js"></script>
+  <script src="stickman.js"></script>
+</body>
+</html>

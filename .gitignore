@@ -6,5 +6,5 @@ out/
 *.log
 .env
 .env.*
-src/
 dev/
+wallet-extra.js

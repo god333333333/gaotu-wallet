@@ -1,0 +1,32 @@
+{
+    "name":  "warden",
+    "version":  "0.1.0",
+    "description":  "GAOTU Wallet - private multi-chain crypto wallet for Windows",
+    "main":  "src/main.js",
+    "private":  true,
+    "scripts":  {
+                    "start":  "electron ."
+                },
+    "dependencies":  {
+                         "@noble/curves":  "1.9.7",
+                         "@noble/hashes":  "1.8.0",
+                         "@scure/base":  "1.2.6",
+                         "@scure/bip32":  "1.7.0",
+                         "@scure/bip39":  "1.6.0",
+                         "@scure/btc-signer":  "1.8.1",
+                         "@ton/core":  "0.61.0",
+                         "@ton/crypto":  "3.3.0",
+                         "@ton/ton":  "15.3.1",
+                         "ethers":  "6.15.0",
+                         "qrcode":  "1.5.4",
+                         "monero-ts":  "0.11.23"
+                     },
+    "overrides":  {
+                      "@noble/hashes":  "1.8.0",
+                      "axios":  "1.21.1",
+                      "form-data":  "4.0.6"
+                  },
+    "devDependencies":  {
+                            "electron":  "33.2.1"
+                        }
+}

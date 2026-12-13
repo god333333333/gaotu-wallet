@@ -34,4 +34,17 @@ This is a self-custody wallet. It runs entirely on your computer — there is no
 
 ---
 
-© All rights reserved. This software is proprietary and closed-source. Not for redistribution.
+## Build from source
+
+You need [Node.js](https://nodejs.org) 20 or newer.
+
+```
+npm install
+npm start
+```
+
+The code is plain Electron with no build step: `src/main.js` is the main process, `src/wallet` holds the chain logic and key handling, and `src/renderer` is the interface.
+
+## Licence
+
+Source code is released under the [MIT licence](LICENSE). The bundled Inter typeface is under the SIL Open Font License 1.1. The code has not had an independent security audit; read it and use it at your own risk.
