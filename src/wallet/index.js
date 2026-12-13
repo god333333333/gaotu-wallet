@@ -263,10 +263,18 @@ async function getHistory() {
   const local = store.localHistory[wallet.id + ':' + store.active.account] || [];
   const seen = new Set(items.map((i) => i.hash + ':' + i.tokenId));
   for (const l of local) if (!seen.has(l.hash + ':' + l.tokenId)) items.push(l);
+  // a swap the explorer also lists keeps what only this wallet knows: what it was swapped to, and through whom
+  const swaps = new Map(local.filter((l) => l.swap).map((l) => [l.hash + ':' + l.tokenId, l]));
+  for (const i of items) { const l = swaps.get(i.hash + ':' + i.tokenId); if (l && i !== l) { i.swap = l.swap; i.counterparty = l.counterparty; } }
   items.sort((a, b) => b.time - a.time);
   return { items: items.slice(0, 150), errors };
 }
 
+function setLocalStatus(hash, status) {
+  let hit = false;
+  for (const list of Object.values(store.localHistory || {})) for (const l of list) if (l.hash === hash && l.status !== status) { l.status = status; hit = true; }
+  if (hit) save();
+}
 function logLocal(item) {
   const k = store.active.wallet + ':' + store.active.account;
   const list = (store.localHistory[k] ||= []);
@@ -426,6 +434,7 @@ async function addToken({ chain, contract }) {
 const swap = require('./swap').create({
   activeAccount: () => activeAccount(),
   active: () => store.active,
+  setLocalStatus: (h, st) => setLocalStatus(h, st),
   allTokens: () => allTokens(),
   deriveKeys: () => { const { wallet } = activeAccount(); return keys.deriveAccount(dec(wallet.seed), store.active.account).keys; },
   solSource: (addresses, tokenId) => solSource(addresses, tokenId),

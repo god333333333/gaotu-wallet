@@ -880,13 +880,14 @@ function historyRows(items) {
     const day = today ? 'Today' : d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
     const head = day !== lastDay ? `<div class="w-day">${esc(day)}</div>` : '';
     lastDay = day;
+    const sx = x.swap && typeof x.swap === 'object' ? x.swap : null;
     const verb = x.swap ? 'Swapped' : x.dir === 'in' ? 'Received' : x.dir === 'self' ? 'Moved' : 'Sent';
     const link = x.hash && !x.detected ? walletState.info.chains[t.chain].explorer + x.hash : '';
     return `${head}
       <div class="w-row hist ${link ? 'link' : ''}" ${link ? `data-open="${esc(link)}" title="Open in block explorer"` : ''}>
-        <span class="w-hico">${coinSvg(t.symbol, 36)}<span class="w-dirb ${x.dir}">${icon(x.dir === 'in' ? 'receive' : x.dir === 'self' ? 'swap' : 'send')}</span></span>
-        <span class="w-name"><b>${verb} ${esc(t.symbol)}</b><span>${x.swap ? esc(String(x.counterparty || 'Swap').replace(/^Swap to/, 'To')) : x.counterparty ? (x.dir === 'in' ? 'From ' : 'To ') + esc(short(x.counterparty)) : esc(walletState.info.chains[t.chain].name)} · ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></span>
-        <span class="w-num"><b class="${x.dir === 'in' ? 'up' : ''}">${mask((x.dir === 'in' ? '+' : x.dir === 'out' ? '−' : '') + fmtAmt(amt) + ' ' + esc(t.symbol))}</b><span>${usd ? mask(fmtUsd(usd)) : ''}</span></span>
+        <span class="w-hico">${coinSvg(t.symbol, 36)}<span class="w-dirb ${sx ? 'swap' : x.dir}">${icon(sx ? 'swap2' : x.dir === 'in' ? 'receive' : x.dir === 'self' ? 'swap' : 'send')}</span></span>
+        <span class="w-name"><b>${verb} ${esc(t.symbol)}${sx ? ` <i class="w-swto">→</i> ${esc(sx.to)}` : ''}</b><span>${sx ? `via ${esc(sx.service || 'swap service')}` : x.swap ? esc(String(x.counterparty || 'Swap').replace(/^Swap to/, 'To')) : x.counterparty ? (x.dir === 'in' ? 'From ' : 'To ') + esc(short(x.counterparty)) : esc(walletState.info.chains[t.chain].name)} · ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></span>
+        <span class="w-num"><b class="${x.dir === 'in' ? 'up' : ''}">${mask((x.dir === 'in' ? '+' : x.dir === 'out' ? '−' : '') + fmtAmt(amt) + ' ' + esc(t.symbol))}</b><span class="${sx ? 'up' : ''}">${sx ? mask('+' + swNum(sx.toAmount) + ' ' + esc(sx.to)) : usd ? mask(fmtUsd(usd)) : ''}</span></span>
         <span class="w-row-acts">${x.status !== 'confirmed' ? `<span class="pill ${x.status === 'failed' ? 'bad' : 'dim'}">${esc(x.status)}</span>` : ''}${link ? icon('external') : ''}</span>
       </div>`;
   }).join('');

@@ -30,10 +30,43 @@ const state = {
 // kind: 'ok' | 'bad' | 'in' (money received). opts.html replaces the text with
 // ready-made markup, opts.icon the badge glyph, opts.ms the time on screen.
 const TOAST_ICONS = [[/copied/i, 'copy'], [/pin/i, 'key'], [/lock/i, 'lock'], [/hidden|visible/i, 'eyeOff'], [/sent|sending/i, 'send'], [/refresh/i, 'refresh']];
+const toastQ = [];                  // front first
+let toastTimer = null, toastHover = false;
+function layoutToasts() {
+  let y = 0;
+  toastQ.forEach((t, i) => {
+    const el = t.el, k = Math.min(i, 3);
+    el.style.zIndex = String(50 - i);
+    el.classList.toggle('back', i > 0 && !toastHover);
+    if (toastHover) { el.style.transform = `translateY(${y}px)`; el.style.opacity = '1'; y += el.offsetHeight + 8; }
+    else { el.style.transform = `translateY(${k * 10}px) scale(${1 - k * 0.07})`; el.style.opacity = i > 2 ? '0' : String(1 - i * 0.2); }
+  });
+}
+function runToasts() {
+  clearTimeout(toastTimer);
+  if (!toastQ.length || toastHover) return;
+  toastTimer = setTimeout(() => dropToast(toastQ[0]), toastQ.length > 3 ? Math.min(toastQ[0].ms, 2600) : toastQ[0].ms);
+}
+function dropToast(t, quiet) {
+  const i = toastQ.indexOf(t); if (i < 0) return;
+  toastQ.splice(i, 1);
+  const el = t.el;
+  if (quiet) el.remove();
+  else { el.classList.add('out'); el.style.transform = `translateY(-22px) scale(.9)`; el.style.opacity = '0'; setTimeout(() => el.remove(), 420); }
+  layoutToasts();
+  if (i === 0) runToasts();
+}
 function toast(msg, kind = 'ok', opts = {}) {
   const box = $('#toasts');
+  if (!box.dataset.pile) {
+    box.dataset.pile = '1';
+    box.addEventListener('mouseenter', () => { toastHover = true; clearTimeout(toastTimer); layoutToasts(); });
+    box.addEventListener('mouseleave', () => { toastHover = false; layoutToasts(); runToasts(); });
+  }
   const key = kind + '|' + (opts.html || msg);
-  [...box.children].forEach((t) => { if (t.dataset.key === key) t.remove(); }); // same notice again: replace, don't stack
+  const same = toastQ.find((t) => t.key === key);
+  if (same && same === toastQ[0]) { same.el.classList.remove('again'); void same.el.offsetWidth; same.el.classList.add('again'); runToasts(); return; }   // same notice again: nudge it, don't stack
+  if (same) dropToast(same, true);
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.dataset.key = key;
@@ -43,9 +76,17 @@ function toast(msg, kind = 'ok', opts = {}) {
     else { const hit = TOAST_ICONS.find(([re]) => re.test(msg)); ic = icon(hit ? hit[1] : 'check'); }
   }
   el.innerHTML = `<span class="t-badge">${ic}</span><div class="t-body">${opts.html || `<span class="t-msg">${esc(msg)}</span>`}</div>`;
+  const first = !toastQ.length;
+  el.style.opacity = '0';
+  el.style.transform = first ? 'translateY(-26px) scale(.9)' : `translateY(${Math.min(toastQ.length, 3) * 10 + 14}px) scale(.8)`;   // the first drops in; later ones slide in behind
   box.appendChild(el);
-  while (box.children.length > 4) box.firstElementChild.remove();
-  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); }, opts.ms || 3200);
+  const t = { el, key, ms: opts.ms || 5000 };
+  toastQ.push(t);
+  while (toastQ.length > 6) dropToast(toastQ[1], true);
+  el.onclick = () => dropToast(t);
+  void el.offsetWidth;
+  layoutToasts();
+  if (first) runToasts();
 }
 function logEvent(kind, title, sub) {
   state.events.unshift({ kind, title, sub, at: new Date() });

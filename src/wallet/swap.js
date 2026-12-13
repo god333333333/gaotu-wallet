@@ -340,7 +340,8 @@ function create(ctx) {
       else throw new Error('This coin cannot be swapped from yet');
     } finally { setTimeout(() => progress.delete(quoteId), 60_000); }
     const toId = ctx.addCustomToken(q.to);                 // so the new coin shows in the list
-    ctx.logLocal({ tokenId: q.ft.id, hash, time: Date.now(), dir: 'out', amount: q.raw.toString(), fee: '0', counterparty: `Swap to ${q.to.symbol}`, status: 'pending', local: true, swap: true });
+    ctx.logLocal({ tokenId: q.ft.id, hash, time: Date.now(), dir: 'out', amount: q.raw.toString(), fee: '0', counterparty: `Swap to ${q.to.symbol}`, status: 'pending', local: true,
+      swap: { to: q.to.symbol, toChain: q.to.chain, toAmount: formatUnits(q.best.toAmount, q.to.decimals), toTokenId: toId || null, service: q.best.provider === 'Jupiter' ? 'Jupiter' : q.best.via, at: Date.now() } });
     return { hash, explorer: CHAINS[q.from.chain].explorer + hash, toTokenId: toId, track: { hash, from: q.from.chain, to: q.to.chain, provider: q.best.provider } };
   }
   const stage = ({ quoteId }) => ({ stage: progress.get(quoteId) || null });
@@ -350,11 +351,15 @@ function create(ctx) {
     if (provider === 'Jupiter' || (from === 'sol' && to === 'sol')) {
       const r = await sol.rpc('getSignatureStatuses', [[hash], { searchTransactionHistory: true }]);
       const s = r?.value?.[0];
-      return { state: !s ? 'pending' : s.err ? 'failed' : (s.confirmationStatus === 'confirmed' || s.confirmationStatus === 'finalized') ? 'done' : 'pending' };
+      const state = !s ? 'pending' : s.err ? 'failed' : (s.confirmationStatus === 'confirmed' || s.confirmationStatus === 'finalized') ? 'done' : 'pending';
+      if (state !== 'pending' && ctx.setLocalStatus) ctx.setLocalStatus(hash, state === 'done' ? 'confirmed' : 'failed');
+      return { state };
     }
     try {
       const r = await net.getJson(`${LIFI}/status?txHash=${hash}&fromChain=${LCHAIN[from]}&toChain=${LCHAIN[to]}`, { timeout: 12000, noRetry: true });
-      return { state: r.status === 'DONE' ? 'done' : r.status === 'FAILED' ? 'failed' : 'pending', detail: r.substatusMessage || null, receiveHash: r.receiving?.txHash || null };
+      const state = r.status === 'DONE' ? 'done' : r.status === 'FAILED' ? 'failed' : 'pending';
+      if (state !== 'pending' && ctx.setLocalStatus) ctx.setLocalStatus(hash, state === 'done' ? 'confirmed' : 'failed');
+      return { state, detail: r.substatusMessage || null, receiveHash: r.receiving?.txHash || null };
     } catch { return { state: 'pending' }; }
   }
 

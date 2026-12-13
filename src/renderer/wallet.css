@@ -1247,3 +1247,23 @@ img, svg.ic { pointer-events: none; }   /* the price chart is an svg that needs 
 .fs-right em { font-style: normal; font-size: 11px; font-weight: 600; }
 .fs-right em:empty { display: none; }
 .fs-right.up, .fs-right.up em { color: #3ddc97; } .fs-right.down, .fs-right.down em { color: #ff6b81; }
+
+/* activity: swaps */
+.w-dirb.swap { background: #4d8bff; color: #000; }
+.w-swto { font-style: normal; color: rgba(255,255,255,.45); margin: 0 1px; }
+.w-num span.up { color: var(--w-up, #3ddc97); }
+/* notifications: clear glass (blur only, no grey), piled up. The front one is read first; the others
+   wait behind it and come forward in turn. Hovering fans the whole pile out. */
+.toasts { display: grid; justify-items: center; align-items: start; gap: 0; pointer-events: none; }
+.toast { grid-area: 1 / 1; position: relative; pointer-events: auto; cursor: default; animation: none; transform-origin: top center; will-change: transform, opacity;
+  background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.13);
+  -webkit-backdrop-filter: blur(26px) saturate(1.7); backdrop-filter: blur(26px) saturate(1.7);
+  box-shadow: 0 16px 44px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.1);
+  transition: transform .55s cubic-bezier(.2,1.25,.3,1), opacity .35s var(--ease), border-color .2s; }
+.toast::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 10px; }   /* keeps the hover alive across the gaps */
+.toast > * { transition: opacity .25s var(--ease); }
+.toast.back > * { opacity: 0; }
+.toast.out { transition: transform .4s cubic-bezier(.5,0,.8,.4), opacity .3s var(--ease); pointer-events: none; }
+.toast.again { animation: toastNudge .4s var(--spring); }
+.toasts:hover .toast { border-color: rgba(255,255,255,.2); }
+@keyframes toastNudge { 0% { scale: 1; } 40% { scale: 1.06; } 100% { scale: 1; } }
