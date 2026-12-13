@@ -1256,9 +1256,9 @@ img, svg.ic { pointer-events: none; }   /* the price chart is an svg that needs 
    wait behind it and come forward in turn. Hovering fans the whole pile out. */
 .toasts { display: grid; justify-items: center; align-items: start; gap: 0; pointer-events: none; }
 .toast { grid-area: 1 / 1; position: relative; pointer-events: auto; cursor: default; animation: none; transform-origin: top center; will-change: transform, opacity;
-  background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.13);
-  -webkit-backdrop-filter: blur(26px) saturate(1.7); backdrop-filter: blur(26px) saturate(1.7);
-  box-shadow: 0 16px 44px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.1);
+  background: rgba(8,8,11,.38); border: 1px solid rgba(255,255,255,.14);
+  -webkit-backdrop-filter: blur(26px) saturate(150%); backdrop-filter: blur(26px) saturate(150%);
+  box-shadow: 0 16px 44px rgba(0,0,0,.5);
   transition: transform .55s cubic-bezier(.2,1.25,.3,1), opacity .35s var(--ease), border-color .2s; }
 .toast::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 10px; }   /* keeps the hover alive across the gaps */
 .toast > * { transition: opacity .25s var(--ease); }
@@ -1267,3 +1267,40 @@ img, svg.ic { pointer-events: none; }   /* the price chart is an svg that needs 
 .toast.again { animation: toastNudge .4s var(--spring); }
 .toasts:hover .toast { border-color: rgba(255,255,255,.2); }
 @keyframes toastNudge { 0% { scale: 1; } 40% { scale: 1.06; } 100% { scale: 1; } }
+
+/* accounts: delete */
+.w-del { flex: none; display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; color: rgba(255,255,255,.4); background: transparent; border: 0; cursor: pointer; opacity: 0; transition: opacity .15s, color .15s, background .15s, transform .15s var(--ease); }
+.w-del .ic { width: 15px; height: 15px; }
+.w-acct-row:hover .w-del, .w-del:focus-visible { opacity: 1; }
+.w-del:hover { color: #ff4d6d; background: rgba(255,77,109,.12); } .w-del:active { transform: scale(.92); }
+
+/* swap: the wallet fee is a pixel heart in front of the fees. Hover names it, a click kills it (and the fee). */
+.sw-fees b { overflow: visible; display: inline-flex; align-items: center; gap: 0; white-space: nowrap; }
+.sw-fees { align-items: flex-start; padding: 9px 0 8px; }
+.sw-fees b { flex-wrap: wrap; justify-content: flex-end; row-gap: 3px; }
+.sw-fees b { min-width: 0; white-space: normal; }
+.sw-fees b i { flex-basis: 100%; text-align: right; margin-left: 0; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+.sw-fees > span:first-child { flex: none; }
+.px-heart { position: relative; display: inline-grid; width: 14px; height: 13px; margin-right: 7px; padding: 0; border: 0; background: none; cursor: pointer; vertical-align: middle; }
+.px-heart svg { width: 14px; height: 13px; overflow: visible; pointer-events: auto; image-rendering: pixelated; transform-origin: center; }
+.ph-rim { fill: #7a0f24; transition: fill .15s; } .ph-body { fill: #ff2f55; transition: fill .45s; } .ph-glint { fill: #ffc2cd; transition: fill .3s; }
+.px-heart:hover .ph-rim { fill: #fff; }
+.px-heart.pop svg { animation: none; }
+.px-heart svg, .px-heart.dead svg { animation: none !important; transform: none !important; }
+.px-heart.dead .ph-rim { fill: #2c2d31; } .px-heart.dead .ph-body { fill: #5b5c63; } .px-heart.dead .ph-glint { fill: #7a7b82; }
+.px-heart.dead:hover .ph-rim { fill: #fff; }
+
+
+.px-tip { position: absolute; right: -70px; bottom: calc(100% + 9px); transform: translateY(4px); max-width: 250px; display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border-radius: 10px; white-space: normal; width: max-content; pointer-events: none; opacity: 0;
+  font: 600 12px var(--font); color: #fff; text-align: center; background: rgba(8,8,11,.6); border: 1px solid rgba(255,255,255,.16); -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%);
+  transition: opacity .15s var(--ease), transform .2s var(--spring); z-index: 5; }
+.px-tip i { font-style: normal; font-weight: 500; font-size: 11px; color: rgba(255,255,255,.55); margin: 0 !important; }
+.px-heart:hover .px-tip, .px-heart:focus-visible .px-tip { opacity: 1; transform: none; }
+.sw-line[hidden] { display: none; }
+@keyframes swBeat { 0%, 100% { transform: scale(1); } 12% { transform: scale(1.16); } 24% { transform: scale(1); } 36% { transform: scale(1.1); } 48% { transform: scale(1); } }
+
+/* Activity: the wallet fee of a swap is a smaller, quieter row */
+.w-row.hist.wfee { padding-top: 7px; padding-bottom: 7px; opacity: .78; }
+.w-row.hist.wfee .w-hico { transform: scale(.8); transform-origin: center; }
+.w-row.hist.wfee .w-name b, .w-row.hist.wfee .w-num b { font-size: 13px; font-weight: 500; }
+.w-dirb.fee { color: #ff4d6d; } .w-dirb.fee svg { fill: currentColor; }

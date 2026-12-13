@@ -210,7 +210,8 @@ namespace GaotuSetup
 
         // ---- state
         string dir, zipOverride, shot, foundVersion, latest;
-        bool updateMode, uninstallMode, noOpen, auto, wantDesk = true, wantMenu = true, busy, failed;
+        bool updateMode, uninstallMode, noOpen, auto, wantDesk = true, wantMenu = true, wantStart = true, hiddenStart, busy, failed;
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         double shownPct, target, sparkAcc;
         int step = -1;
         readonly Random rng = new Random();
@@ -220,7 +221,7 @@ namespace GaotuSetup
         TextBlock sub, dirText, goText, pctText, doneTitle, doneNote, openText, doneDir;
         Border doneCard;
         Border goBtn, openBtn, browseBtn, barFill, barTrack;
-        FrameworkElement rowDesk, rowMenu;
+        FrameworkElement rowDesk, rowMenu, rowStart;
         Grid pageHome, pageWork, pageDone;
         Canvas mark;
         StepRow[] steps;
@@ -236,12 +237,13 @@ namespace GaotuSetup
                 else if (a[i] == "--dir" && i + 1 < a.Length) dir = a[++i];
                 else if (a[i] == "--zip" && i + 1 < a.Length) zipOverride = a[++i];
                 else if (a[i] == "--no-open") noOpen = true;
+                else if (a[i] == "--hidden") hiddenStart = true;
                 else if (a[i] == "--auto") auto = true;
                 else if (a[i] == "--shot" && i + 1 < a.Length) shot = a[++i];
                 else if (a[i] == "--uninstall") { uninstallMode = true; if (i + 1 < a.Length && !a[i + 1].StartsWith("--")) dir = a[++i]; }
             }
             Title = AppTitle + " Setup";
-            Width = 584; Height = 602;   // one size: every page fills it, the button always sits right under the content
+            Width = 584; Height = 670;   // one size: every page fills it, the button always sits right under the content
             WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.CanMinimize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             UseLayoutRounding = true; SnapsToDevicePixels = true;
@@ -431,8 +433,10 @@ namespace GaotuSetup
             rows.Children.Add(Row("Location", "", browseBtn, false, out dirText, 68));
             TextBlock d1, d2;
             rowDesk = Row("Desktop shortcut", "Put the wallet on your desktop.", Toggle(true, delegate(bool v) { wantDesk = v; }), false, out d1, 68);
-            rowMenu = Row("Start menu", "Add the wallet to the Start menu.", Toggle(true, delegate(bool v) { wantMenu = v; }), true, out d2, 68);
-            rows.Children.Add(rowDesk); rows.Children.Add(rowMenu);
+            rowMenu = Row("Start menu", "Add the wallet to the Start menu.", Toggle(true, delegate(bool v) { wantMenu = v; }), false, out d2, 68);
+            TextBlock d3;
+            rowStart = Row("Start with Windows", "Waits in the tray and keeps itself up to date.", Toggle(true, delegate(bool v) { wantStart = v; }), true, out d3, 68);
+            rows.Children.Add(rowDesk); rows.Children.Add(rowMenu); rows.Children.Add(rowStart);
             home.Children.Add(Card(rows));
             pageHome.Children.Add(home);
             goBtn = Primary("Install", out goText, delegate { if (uninstallMode) RunUninstall(); else Start(); });
@@ -636,7 +640,7 @@ namespace GaotuSetup
         {
             if (!failed && !uninstallMode && !noOpen)
             {
-                try { Process.Start(new ProcessStartInfo(System.IO.Path.Combine(dir, AppExe)) { WorkingDirectory = dir, UseShellExecute = true }); } catch { }
+                try { Process.Start(new ProcessStartInfo(System.IO.Path.Combine(dir, AppExe)) { WorkingDirectory = dir, UseShellExecute = true, Arguments = hiddenStart ? "--hidden" : "" }); } catch { }
             }
             Close();
         }
@@ -648,7 +652,7 @@ namespace GaotuSetup
             if (dir == null) dir = IsWallet(self) ? self : FindInstall();
             sub.Text = dir != null ? "Remove the wallet app. Your wallets and settings stay on this PC." : "No wallet app was found";
             dirText.Text = dir ?? "Nothing to remove";
-            browseBtn.Visibility = Visibility.Collapsed; rowDesk.Visibility = Visibility.Collapsed; rowMenu.Visibility = Visibility.Collapsed;
+            browseBtn.Visibility = Visibility.Collapsed; rowDesk.Visibility = Visibility.Collapsed; rowMenu.Visibility = Visibility.Collapsed; rowStart.Visibility = Visibility.Collapsed;
             goText.Text = dir != null ? "Remove" : "Close";
             if (dir != null) Recolor(goBtn, "#FF4D6D");
         }
@@ -670,6 +674,7 @@ namespace GaotuSetup
                 foreach (var l in new[] { System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppTitle + ".lnk"), System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppTitle + ".lnk") })
                     try { if (File.Exists(l)) File.Delete(l); } catch { }
                 try { Registry.CurrentUser.DeleteSubKeyTree(RegKey, false); } catch { }
+                try { using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true)) if (k != null) k.DeleteValue(AppTitle, false); } catch { }
                 sub.Text = "Wallet setup";
                 doneTitle.Text = "Removed";
                 doneNote.Text = "The app is gone. Your wallets and settings were kept.";
@@ -820,6 +825,23 @@ namespace GaotuSetup
                     foreach (var l in new[] { System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppTitle + ".lnk"), System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppTitle + ".lnk") })
                         if (File.Exists(l)) Shortcut(l, exe);
                 }
+                // Start with Windows (hidden, in the tray). A fresh install follows the switch on the first page;
+                // an update turns it on unless it was switched off before (at install or in the tray menu).
+                try
+                {
+                    bool start = wantStart;
+                    if (updateMode)
+                    {
+                        start = true;
+                        using (var k = Registry.CurrentUser.OpenSubKey(RegKey)) { object v = k != null ? k.GetValue("AutoStart") : null; if (v is int && (int)v == 0) start = false; }
+                    }
+                    using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+                    {
+                        if (start) k.SetValue(AppTitle, "\"" + exe + "\" --hidden"); else k.DeleteValue(AppTitle, false);
+                    }
+                    using (var k = Registry.CurrentUser.CreateSubKey(RegKey)) k.SetValue("AutoStart", start ? 1 : 0, RegistryValueKind.DWord);
+                }
+                catch { }
                 try
                 {
                     using (var k = Registry.CurrentUser.CreateSubKey(RegKey))

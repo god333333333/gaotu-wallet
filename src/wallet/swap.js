@@ -165,6 +165,18 @@ async function jupQuote({ from, to, raw, slippage }) {
   };
 }
 
+// Optional support for the wallet's founders: 0.5% of what is paid in a swap, sent as its own
+// ordinary transfer to these public addresses. Offered on the confirm screen, where it can be turned off.
+const SUPPORT = {
+  percent: 0.5, bps: 50,   // 0.5%
+  to: {
+    eth: '0x73a0F6EB2b7670f81254204364102da2eB26F674', bsc: '0x73a0F6EB2b7670f81254204364102da2eB26F674',
+    sol: 'BYVZQ3saWcxxnNHZTz2R9LEc3Y9Qhw3p3z8P3Jbqp2Su', btc: 'bc1qq95ew8ep4xrkzm40l2e6n3mr35f9mz6fjrvrrg',
+    // not used yet (swaps cannot start on these networks)
+    ton: 'UQBwirXbpaZeslq-Lhi4OBsoglNMKABtSQu_VTxP8UZ8D3Ia', tron: 'TTph4f9MF4TVYPgSBhWfWfj3UKsfbmbgYk',
+  },
+};
+
 // ---- the engine ----------------------------------------------------------------
 function create(ctx) {
   // ctx: { activeAccount, allTokens, deriveKeys, solSource, addCustomToken, logLocal }
@@ -366,4 +378,4 @@ function create(ctx) {
   return { quote, sign, stage, status, searchTokens, logo };
 }
 
-module.exports = { create, signSolTx, NATIVE, FROM_CHAINS, TO_CHAINS, _test: { lifiQuote, jupQuote, directory, searchTokens } };
+module.exports = { create, signSolTx, SUPPORT, NATIVE, FROM_CHAINS, TO_CHAINS, _test: { lifiQuote, jupQuote, directory, searchTokens } };

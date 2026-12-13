@@ -463,6 +463,16 @@ function register({ requireUnlocked, attemptPin }) {
   h('wallet:swapStage', (a) => swap.stage(a));
   h('wallet:swapStatus', (a) => swap.status(a));
   h('wallet:logo', (a) => swap.logo(a));
+  // the optional support transfer that goes with a swap: a normal send quote for 0.5% of the amount
+  h('wallet:supportQuote', async ({ fromId, amount }) => {
+    const { SUPPORT, FROM_CHAINS } = require('./swap');
+    const t = allTokens().find((x) => x.id === fromId);
+    if (!t || !FROM_CHAINS.includes(t.chain) || !SUPPORT.to[t.chain] || !/^\d*\.?\d+$/.test(String(amount || '').trim())) return { none: true };
+    const raw = parseUnits(String(amount).trim(), t.decimals) * BigInt(SUPPORT.bps) / 10000n;
+    if (raw <= 0n) return { none: true };
+    const r = await quote({ tokenId: t.id, to: SUPPORT.to[t.chain], amount: formatUnits(raw, t.decimals) });
+    return { quoteId: r.quoteId, percent: SUPPORT.percent, amount: r.review.amount, symbol: t.symbol, to: SUPPORT.to[t.chain], fee: r.review.maxFee || r.review.fee, feeSymbol: r.review.feeSymbol, feeTokenId: r.review.feeTokenId };
+  });
   h('wallet:addListed', async ({ chain, address }) => {       // add a coin from the directory to the list
     const r = await swap.searchTokens({ chain, q: String(address || ''), limit: 5 });
     const t = r.tokens.find((x) => x.chain === chain && x.address.toLowerCase() === String(address).toLowerCase());
@@ -498,11 +508,39 @@ function register({ requireUnlocked, attemptPin }) {
     ensureWallet();
     const w = store.wallets.find((x) => x.id === walletId);
     if (!w) throw new Error('Wallet not found');
-    const index = Math.max(...w.accounts.map((a) => a.index)) + 1;
+    let index = 0;                                   // lowest free number, so a deleted account can be added back
+    while (w.accounts.some((a) => a.index === index)) index++;
     w.accounts.push({ index, name: `Account #${index + 1}` });
     store.active = { wallet: w.id, account: index };
     save();
     return { state: publicState() };
+  });
+  // Deleting needs the PIN. An account is only an entry in the list (same seed, so "Add account"
+  // brings it back); deleting a wallet's last account removes that wallet and its seed from this PC.
+  h('wallet:removeAccount', ({ walletId, index, pin }) => {
+    ensureWallet();
+    const w = store.wallets.find((x) => x.id === walletId);
+    const a = w && w.accounts.find((x) => x.index === index);
+    if (!a) throw new Error('Account not found');
+    if (store.wallets.reduce((n, x) => n + x.accounts.length, 0) <= 1) throw new Error('This is your only account. It cannot be deleted.');
+    const r = attemptPin(pin);
+    if (!r.ok) throw new Error(r.error === 'locked_out' ? 'Too many wrong PINs. Try again later.' : `Wrong PIN${r.remaining != null ? ` (${r.remaining} left)` : ''}`);
+    const wasActive = store.active.wallet === walletId && store.active.account === index;
+    let removedWallet = false;
+    if (w.accounts.length === 1) {
+      store.wallets = store.wallets.filter((x) => x.id !== walletId);
+      for (const k of Object.keys(store.localHistory || {})) if (k.startsWith(walletId + ':')) delete store.localHistory[k];
+      removedWallet = true;
+    } else {
+      w.accounts = w.accounts.filter((x) => x.index !== index);
+      delete (store.localHistory || {})[walletId + ':' + index];
+    }
+    if (wasActive || removedWallet && store.active.wallet === walletId) {
+      const nw = store.wallets.find((x) => x.id === walletId) || store.wallets[0];
+      store.active = { wallet: nw.id, account: nw.accounts[0].index };
+    }
+    save();
+    return { state: publicState(), removedWallet };
   });
   h('wallet:select', ({ walletId, index }) => {
     ensureWallet();

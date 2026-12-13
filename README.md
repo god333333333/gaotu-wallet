@@ -21,14 +21,14 @@ PIN-locked, hidden from screen capture, your keys stay on your PC.
 
 The installer is not code-signed, so Windows SmartScreen may ask you to confirm with **More info → Run anyway**.
 
-**Updates.** The wallet checks this repository's releases and shows an **Update** button when a new version is out; pressing it runs the same installer and keeps your wallets and settings. To remove the app use Windows' *Installed apps* list; your wallets and settings stay on the PC.
+**Updates.** The wallet checks this repository's releases and shows an **Update** button when a new version is out; pressing it runs the same installer and keeps your wallets and settings. Closing the window keeps the wallet in the tray (locked); while it runs it also downloads a newer installer in the background, checks it against the SHA-256 GitHub publishes for the file, and runs it the next time the wallet starts. The installer can add the wallet to Windows startup (on by default, one switch on the first page or in the tray menu). To remove the app use Windows' *Installed apps* list; your wallets and settings stay on the PC.
 
 ## Features
 
 - **Multi-chain** — Bitcoin, Ethereum, Solana, BNB Smart Chain, TRON, TON and Monero, with USDT and USDC
 - **Live prices & charts** — 1D / 1W / 1M / 1Y charts and market stats for every token
 - **Send & receive** — fee options on send, QR codes on receive, multiple accounts and wallets
-- **Swap** — trade coins inside the wallet on Ethereum, BNB Chain, Solana and Bitcoin through LI.FI and Jupiter; several services are quoted and you pick one. Transactions are signed on your PC; the services charge their own fees
+- **Swap** — trade coins inside the wallet on Ethereum, BNB Chain, Solana and Bitcoin through LI.FI and Jupiter; several services are quoted and you pick one. Transactions are signed on your PC; the services charge their own fees. The confirm screen also shows an optional 0.5% wallet fee for the developers (a pixel heart next to the fees): it is on by default, one click removes it, and it is sent as a separate, visible transfer
 - **Your keys, your coins** — seed phrases are encrypted with Windows' own data protection and never leave your PC
 - **PIN lock** — 4–8 digits, salted scrypt hash, growing lockout after wrong tries
 - **Works with your other wallets** — Solana addresses that Exodus, Ledger and Trust derive from the same seed are counted too, and SPL tokens you hold are added automatically

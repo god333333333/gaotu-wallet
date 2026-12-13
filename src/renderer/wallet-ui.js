@@ -881,12 +881,13 @@ function historyRows(items) {
     const head = day !== lastDay ? `<div class="w-day">${esc(day)}</div>` : '';
     lastDay = day;
     const sx = x.swap && typeof x.swap === 'object' ? x.swap : null;
-    const verb = x.swap ? 'Swapped' : x.dir === 'in' ? 'Received' : x.dir === 'self' ? 'Moved' : 'Sent';
+    const wfee = !x.swap && x.dir === 'out' && x.counterparty && WALLET_FEE_TO.has(String(x.counterparty).toLowerCase());   // the wallet fee that went with a swap
+    const verb = wfee ? 'Swap fee ·' : x.swap ? 'Swapped' : x.dir === 'in' ? 'Received' : x.dir === 'self' ? 'Moved' : 'Sent';
     const link = x.hash && !x.detected ? walletState.info.chains[t.chain].explorer + x.hash : '';
     return `${head}
-      <div class="w-row hist ${link ? 'link' : ''}" ${link ? `data-open="${esc(link)}" title="Open in block explorer"` : ''}>
-        <span class="w-hico">${coinSvg(t.symbol, 36)}<span class="w-dirb ${sx ? 'swap' : x.dir}">${icon(sx ? 'swap2' : x.dir === 'in' ? 'receive' : x.dir === 'self' ? 'swap' : 'send')}</span></span>
-        <span class="w-name"><b>${verb} ${esc(t.symbol)}${sx ? ` <i class="w-swto">→</i> ${esc(sx.to)}` : ''}</b><span>${sx ? `via ${esc(sx.service || 'swap service')}` : x.swap ? esc(String(x.counterparty || 'Swap').replace(/^Swap to/, 'To')) : x.counterparty ? (x.dir === 'in' ? 'From ' : 'To ') + esc(short(x.counterparty)) : esc(walletState.info.chains[t.chain].name)} · ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></span>
+      <div class="w-row hist ${wfee ? 'wfee' : ''} ${link ? 'link' : ''}" ${link ? `data-open="${esc(link)}" title="Open in block explorer"` : ''}>
+        <span class="w-hico">${coinSvg(t.symbol, 36)}<span class="w-dirb ${sx ? 'swap' : wfee ? 'fee' : x.dir}">${icon(wfee ? 'heart' : sx ? 'swap2' : x.dir === 'in' ? 'receive' : x.dir === 'self' ? 'swap' : 'send')}</span></span>
+        <span class="w-name"><b>${verb} ${esc(t.symbol)}${sx ? ` <i class="w-swto">→</i> ${esc(sx.to)}` : ''}</b><span>${sx ? `via ${esc(sx.service || 'swap service')}` : x.swap ? esc(String(x.counterparty || 'Swap').replace(/^Swap to/, 'To')) : wfee ? 'Wallet fee to the founders' : x.counterparty ? (x.dir === 'in' ? 'From ' : 'To ') + esc(short(x.counterparty)) : esc(walletState.info.chains[t.chain].name)} · ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></span>
         <span class="w-num"><b class="${x.dir === 'in' ? 'up' : ''}">${mask((x.dir === 'in' ? '+' : x.dir === 'out' ? '−' : '') + fmtAmt(amt) + ' ' + esc(t.symbol))}</b><span class="${sx ? 'up' : ''}">${sx ? mask('+' + swNum(sx.toAmount) + ' ' + esc(sx.to)) : usd ? mask(fmtUsd(usd)) : ''}</span></span>
         <span class="w-row-acts">${x.status !== 'confirmed' ? `<span class="pill ${x.status === 'failed' ? 'bad' : 'dim'}">${esc(x.status)}</span>` : ''}${link ? icon('external') : ''}</span>
       </div>`;
@@ -1128,8 +1129,26 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#wMod
 const copy = (text) => navigator.clipboard.writeText(text).then(() => toast('Copied'));
 
 // ---------- accounts ----------
+function deleteAccount(walletId, index) {
+  const info = walletState.info, w = info.wallets.find((x) => x.id === walletId), a = w && w.accounts.find((x) => x.index === index);
+  if (!a) return;
+  const last = w.accounts.length === 1;
+  pinPad(`Delete ${a.name}`, last
+    ? 'This is the only account of this wallet, so the wallet and its seed phrase are removed from this PC. Without your written backup, everything in it is lost for good. Enter your PIN to delete.'
+    : 'The account is removed from your list. Its coins stay on the blockchain and "Add account" brings it back. Enter your PIN to delete.',
+  async (pin, ctl) => {
+    let r;
+    try { r = await W('removeAccount', { walletId, index, pin }); } catch (e) { r = { ok: false, error: (e && e.message) || 'Could not delete' }; }
+    if (!r || !r.ok) return (r && r.error) || 'Wrong PIN';
+    ctl.done();
+    switchedAccount(r.state);
+    toast(r.removedWallet ? 'Wallet deleted' : 'Account deleted');
+    setTimeout(openAccounts, 260);
+  });
+}
 function openAccounts() {
   const info = walletState.info;
+  const total = info.wallets.reduce((n, w) => n + w.accounts.length, 0);
   const m = modal(`
     <div class="w-wz-head"><h4>Accounts</h4>
       <div class="w-wz-sub">Choose the account to use.</div></div>
@@ -1137,6 +1156,7 @@ function openAccounts() {
     ${info.wallets.map((w) => w.accounts.map((a) => `
           <div role="button" tabindex="0" class="w-acct-row ${info.active.wallet === w.id && info.active.account === a.index ? 'on' : ''}" data-pick="${esc(w.id)}" data-idx="${a.index}">
             ${avatar(w.id + a.index)}<div><div class="w-acct-name"><b class="w-rn" data-rn-w="${esc(w.id)}" data-rn-i="${a.index}">${esc(a.name)}</b><button class="w-pen" title="Rename">${icon('edit')}</button></div><span class="mono">${esc(short(a.addresses.evm))} · ${esc(short(a.addresses.btc))}</span></div>
+            ${total > 1 ? `<button class="w-del" title="Delete account" data-del-w="${esc(w.id)}" data-del-i="${a.index}">${icon('trash')}</button>` : ''}
             ${info.active.wallet === w.id && info.active.account === a.index ? icon('check') : ''}
           </div>`).join('')).join('')}
     </div>
@@ -1157,6 +1177,7 @@ function openAccounts() {
   }));
   m.querySelectorAll('.w-rn').forEach((b) => b.addEventListener('dblclick', (e) => { e.stopPropagation(); renameInline(b); }));
   m.querySelectorAll('[data-reveal]').forEach((b) => (b.onclick = () => revealSeed(b.dataset.reveal)));
+  m.querySelectorAll('.w-del').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); deleteAccount(b.dataset.delW, Number(b.dataset.delI)); }));
   m.querySelectorAll('.w-pen').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); const n = b.previousElementSibling; if (n && n.classList.contains('w-rn')) renameInline(n); }));
   $('#wImport').onclick = importWallet;
 }
@@ -1998,7 +2019,7 @@ function swConfirm(refreshed) {
       <div class="sw-line"><span>Rate</span><b>1 ${esc(f.symbol)} = ${esc(swNum(q.rate))} ${esc(sw.to.symbol)}</b></div>
       <div class="sw-line"><span>You get at least</span><b>${esc(swNum(q.toMin))} ${esc(sw.to.symbol)}</b></div>
       <div class="sw-line"><span>Service</span><b class="sw-svc-in">${swLogo(q.logo, swSvcName(q), 18)}${esc(swSvcName(q))} <i>${q.provider === 'Jupiter' ? 'route ' + esc(q.via) : 'through ' + esc(q.provider)}</i></b></div>
-      <div class="sw-line"><span>Fees</span><b>${fmtUsd((q.gasUsd || 0) + (q.feeUsd || 0))} <i>network ${fmtUsd(q.gasUsd || 0)} + service ${fmtUsd(q.feeUsd || 0)}</i></b></div>
+      <div class="sw-line sw-fees"><span>Fees</span><b><span id="swHeart"></span><span id="swFeeTot">${fmtUsd((q.gasUsd || 0) + (q.feeUsd || 0))}</span> <i id="swFeeParts">network ${fmtUsd(q.gasUsd || 0)} + service ${fmtUsd(q.feeUsd || 0)}</i></b></div>
       <div class="sw-line"><span>Time</span><b>${esc(swTime(q.seconds))}</b></div>
       <div class="sw-line"><span>Arrives at</span><b class="mono">${esc(short(q.toAddress))} <i>your ${esc(SW_CHAINS[sw.to.chain])} address</i></b></div>
     </div>
@@ -2009,6 +2030,51 @@ function swConfirm(refreshed) {
   swLoadLogos(body);
   $('#swBackBtn').onclick = () => { sw.view = 'main'; swMain(); };
   $('#swYes').onclick = swSend;
+  swSupport();
+}
+// Support for the founders: 0.5% of what you pay, as its own transfer. Ticked by default, one click
+// turns it off. It is only offered when the balance covers swap + support and that extra transfer's
+// network fee is at most $1; otherwise nothing is shown and nothing is sent.
+async function swSupport() {
+  const f = tokById(sw.from), key = sw.from + '|' + sw.amount, mine = sw;
+  const paint = (clicked) => {
+    const box = $('#swHeart'), o = sw.sup && sw.sup.key === key ? sw.sup.offer : null, q = sw.quote;
+    if (!box || !q) return;
+    if (!o) { box.innerHTML = ''; return; }
+    const usd = Number(o.amount) * (walletState.prices[sw.from]?.usd || 0), on = !!sw.supOn;
+    box.innerHTML = `<button type="button" class="px-heart ${on ? '' : 'dead'} ${clicked ? (on ? 'revive' : 'die') : 'pop'}" id="swSupBtn" role="switch" aria-checked="${on}" aria-label="Wallet fee">${pixelHeart()}
+      <span class="px-tip">${on ? `Wallet fee (${fmtUsd(usd)})` : 'Wallet fee off'}<i>${on ? `${o.percent}% · ${esc(swNum(o.amount))} ${esc(f.symbol)} to the founders. Click to remove` : 'Click to support the founders'}</i></span></button>`;
+    $('#swFeeTot').textContent = fmtUsd((q.gasUsd || 0) + (q.feeUsd || 0) + (on ? usd : 0));
+    $('#swFeeParts').textContent = `network ${fmtUsd(q.gasUsd || 0)} + service ${fmtUsd(q.feeUsd || 0)}${on ? ` + wallet ${fmtUsd(usd)}` : ''}`;
+    $('#swSupBtn').onclick = () => { sw.supOn = !sw.supOn; paint(true); };
+  };
+  if (sw.sup && sw.sup.key === key) { paint(); return; }
+  sw.sup = { key, offer: null };
+  const r = await W('supportQuote', { fromId: sw.from, amount: sw.amount }).catch(() => null);
+  if (sw !== mine || !sw.sup || sw.sup.key !== key || !r || !r.ok || r.none) return;
+  const feePrice = walletState.prices[r.feeTokenId]?.usd, feeUsd = feePrice ? Number(r.fee) * feePrice : null;
+  const native = !f.contract, need = Number(sw.amount) + Number(r.amount) + (native ? Number(r.fee) * 2 : 0);
+  if (feeUsd == null || feeUsd > 1 || need > swBal(sw.from)) return;      // too costly to send, or not enough for both
+  sw.sup.offer = r;
+  if (sw.supOn == null) sw.supOn = true;
+  paint();
+}
+// where the optional wallet fee of a swap goes (the same public addresses as in wallet/swap.js); used to label it in Activity
+const WALLET_FEE_TO = new Set(['0x73a0F6EB2b7670f81254204364102da2eB26F674', 'BYVZQ3saWcxxnNHZTz2R9LEc3Y9Qhw3p3z8P3Jbqp2Su', 'bc1qq95ew8ep4xrkzm40l2e6n3mr35f9mz6fjrvrrg'].map((a) => a.toLowerCase()));
+// 9x8 pixel heart: a dark rim, the body, one light pixel
+function pixelHeart() {
+  const rim = ['.XXX.XXX.', 'XXXXXXXXX', 'XXXXXXXXX', 'XXXXXXXXX', '.XXXXXXX.', '..XXXXX..', '...XXX...', '....X....'];
+  const body = ['.........', '..X...X..', '.XXX.XXX.', '.XXXXXXX.', '..XXXXX..', '...XXX...', '....X....', '.........'];
+  const runs = (rows, cls) => rows.map((r, y) => [...r.matchAll(/X+/g)].map((m) => `<rect class="${cls}" x="${m.index}" y="${y}" width="${m[0].length}" height="1"/>`).join('')).join('');
+  return `<svg viewBox="0 0 9 8" shape-rendering="crispEdges">${runs(rim, 'ph-rim')}${runs(body, 'ph-body')}<rect class="ph-glint" x="2" y="2" width="1" height="1"/></svg>`;
+}
+async function swSupportSend() {
+  const o = sw.supOn && sw.sup && sw.sup.key === sw.from + '|' + sw.amount ? sw.sup.offer : null;
+  if (!o) return null;
+  const q = await W('supportQuote', { fromId: sw.from, amount: sw.amount }).catch(() => null);   // a fresh one: the first may be too old by now
+  if (!q || !q.ok || q.none) return null;
+  const r = await W('sign', { quoteId: q.quoteId }).catch(() => null);
+  return r && r.ok ? { amount: q.amount, symbol: q.symbol } : null;
 }
 async function swSend() {
   if (sw.busy) return;
@@ -2041,6 +2107,8 @@ async function swSend() {
   const st = await W('state').catch(() => null);
   if (st && st.ok) walletState.info = st;
   if (r.toTokenId && walletState.shown) { walletState.shown.add(r.toTokenId); saveShown(); }
+  const mineSup = sw;
+  swSupportSend().then((s) => { if (s && sw === mineSup && $('#swSupLine')) { $('#swSupLine').hidden = false; $('#swSupLine').querySelector('b').textContent = `${swNum(s.amount)} ${s.symbol} sent. Thank you`; } }).catch(() => {});
   swDone(r);
 }
 function swDone(r) {
@@ -2056,6 +2124,7 @@ function swDone(r) {
         <div class="sw-line"><span>You paid</span><b>${esc(swNum(q.fromAmount))} ${esc(f.symbol)}</b></div>
         <div class="sw-line"><span>You get</span><b>about ${esc(swNum(q.toAmount))} ${esc(to.symbol)}</b></div>
         <div class="sw-line"><span>Service</span><b class="sw-svc-in">${swLogo(q.logo, swSvcName(q), 18)}${esc(swSvcName(q))}</b></div>
+        <div class="sw-line" id="swSupLine" hidden><span>Support</span><b></b></div>
         <div class="sw-line"><span>Status</span><span class="sw-track" id="swTrack"><i></i><span>Waiting for the network</span></span></div>
       </div></div>
     <div class="w-modal-foot sw-foot"><button type="button" class="btn" id="swExp">${icon('external')}Explorer</button><button type="button" class="btn primary" id="swOk">Done</button></div>`;
