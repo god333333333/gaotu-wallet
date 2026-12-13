@@ -2,7 +2,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const WALLET_CALLS = new Set(['state', 'create', 'import', 'addAccount', 'select', 'reveal', 'balances', 'prices',
-  'history', 'feeOptions', 'quote', 'sign', 'addToken', 'removeToken', 'qr', 'logIncoming', 'rename', 'market']);
+  'history', 'feeOptions', 'quote', 'sign', 'addToken', 'removeToken', 'qr', 'logIncoming', 'rename', 'market',
+  'swapTokens', 'swapQuote', 'swapSign', 'swapStage', 'swapStatus', 'logo', 'addListed']);
 
 contextBridge.exposeInMainWorld('warden', {
   auth: {

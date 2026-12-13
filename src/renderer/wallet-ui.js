@@ -101,9 +101,11 @@ async function refreshBalances(first) {
   // a failed chain keeps its last known balances instead of flashing to 0
   const merged = { ...prev, ...r.balances };
   if (!first && walletState.baselineFor === acctKey) {
+    let moved = false;
     for (const [id, raw] of Object.entries(r.balances)) {
       const before = BigInt(prev[id] ?? raw);
       const diff = BigInt(raw) - before;
+      if (diff !== 0n && !moved) { moved = true; setTimeout(historyChanged, 400); }   // after logIncoming below has been recorded
       if (diff > 0n) {
         const t = tokById(id);
         if (!t) continue;
@@ -119,6 +121,20 @@ async function refreshBalances(first) {
   if (state.view === 'wallet') paintWallet();
 }
 
+// Activity is cached, so anything that moves money has to refresh it: quietly (no flash),
+// now and again a little later because the explorers lag behind the balance.
+let histTimer = null;
+async function reloadHistory() {
+  const key = walletState.info.active.wallet + ':' + walletState.info.active.account;
+  const r = await W('history').catch(() => null);
+  if (!r || !r.ok || key !== walletState.info.active.wallet + ':' + walletState.info.active.account) return;
+  walletState.history = r.items; walletState.histErrors = r.errors || {};
+  if (state.view === 'wallet' && (walletState.tab === 'history' || walletState.detail) && !$('#wModal')) paintWallet();
+}
+function historyChanged() {
+  reloadHistory();
+  clearTimeout(histTimer); histTimer = setTimeout(() => { reloadHistory(); histTimer = setTimeout(reloadHistory, 45_000); }, 15_000);
+}
 async function loadHistory() {
   walletState.history = null;
   if (state.view === 'wallet') paintWallet();
@@ -492,12 +508,15 @@ function cashBurst(usd, kind = 'in', held = 0) {
   const GLINT = ['255,255,255', '206,255,214', '255,240,170'];
   const t0 = performance.now();
   let last = t0;
+  const scroller = $('#content'), scroll0 = scroller ? scroller.scrollTop : 0;   // the burst belongs to the page, not the window
   const frame = (now) => {
     const dt = Math.min(48, now - last) / 16.67; last = now;
     const t = now - t0, tick = (now / 45) | 0;
     ctx.clearRect(0, 0, innerWidth, innerHeight);
+    const sdy = scroller && scroller.isConnected ? scroll0 - scroller.scrollTop : 0;
+    cv.style.transform = sdy ? `translateY(${sdy}px)` : '';
     let alive = 0, tx = cx, ty = cy;
-    if (recv) { const b = $('#wBalance'); if (b) box = b.getBoundingClientRect(); tx = box.left + box.width / 2; ty = box.top + box.height / 2; }
+    if (recv) { const b = $('#wBalance'); if (b) box = b.getBoundingClientRect(); tx = box.left + box.width / 2; ty = box.top + box.height / 2 - sdy; }
     for (const p of parts) {
       const age = t - p.born;
       if (p.dead) continue;
@@ -746,7 +765,7 @@ function headerHtml() {
       <button class="w-acct" id="wAcct" title="Wallets & accounts">${avatar(wallet.id + account.index)}
         <span class="w-acct-txt"><b>${esc(account.name)}</b><span>${esc(wallet.name)}</span></span>
         <svg class="chev" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5"/></svg></button>
-      <button class="w-nets" id="wNets" title="Your addresses on each network">
+      <button class="w-nets" id="wNets" title="Coins and networks">
         <span class="w-stack">${natives.slice(0, 4).map((t) => coinSvg(t.symbol, 22)).join('')}</span>
         <span class="w-more">${natives.length} networks</span></button>
       <span style="flex:1"></span>
@@ -785,6 +804,7 @@ function paintHome(root) {
       <div class="w-actions">
         ${actionBtn('send', 'send', 'Send', true)}
         ${actionBtn('receive', 'receive', 'Receive')}
+        ${actionBtn('swap', 'swap2', 'Swap')}
       </div>
     </section>
     <section class="w-panel">
@@ -860,12 +880,12 @@ function historyRows(items) {
     const day = today ? 'Today' : d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
     const head = day !== lastDay ? `<div class="w-day">${esc(day)}</div>` : '';
     lastDay = day;
-    const verb = x.dir === 'in' ? 'Received' : x.dir === 'self' ? 'Moved' : 'Sent';
+    const verb = x.swap ? 'Swapped' : x.dir === 'in' ? 'Received' : x.dir === 'self' ? 'Moved' : 'Sent';
     const link = x.hash && !x.detected ? walletState.info.chains[t.chain].explorer + x.hash : '';
     return `${head}
       <div class="w-row hist ${link ? 'link' : ''}" ${link ? `data-open="${esc(link)}" title="Open in block explorer"` : ''}>
         <span class="w-hico">${coinSvg(t.symbol, 36)}<span class="w-dirb ${x.dir}">${icon(x.dir === 'in' ? 'receive' : x.dir === 'self' ? 'swap' : 'send')}</span></span>
-        <span class="w-name"><b>${verb} ${esc(t.symbol)}</b><span>${x.counterparty ? (x.dir === 'in' ? 'From ' : 'To ') + esc(short(x.counterparty)) : esc(walletState.info.chains[t.chain].name)} · ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></span>
+        <span class="w-name"><b>${verb} ${esc(t.symbol)}</b><span>${x.swap ? esc(String(x.counterparty || 'Swap').replace(/^Swap to/, 'To')) : x.counterparty ? (x.dir === 'in' ? 'From ' : 'To ') + esc(short(x.counterparty)) : esc(walletState.info.chains[t.chain].name)} · ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></span>
         <span class="w-num"><b class="${x.dir === 'in' ? 'up' : ''}">${mask((x.dir === 'in' ? '+' : x.dir === 'out' ? '−' : '') + fmtAmt(amt) + ' ' + esc(t.symbol))}</b><span>${usd ? mask(fmtUsd(usd)) : ''}</span></span>
         <span class="w-row-acts">${x.status !== 'confirmed' ? `<span class="pill ${x.status === 'failed' ? 'bad' : 'dim'}">${esc(x.status)}</span>` : ''}${link ? icon('external') : ''}</span>
       </div>`;
@@ -886,7 +906,7 @@ function bindCommon(root) {
   $('#wRefresh')?.addEventListener('click', () => { refreshBalances(false); refreshPrices(); if (walletState.tab === 'history' || walletState.detail) loadHistory(); });
   $('#wHide')?.addEventListener('click', () => { walletState.hidden = !walletState.hidden; localStorage.setItem(HIDE_KEY, walletState.hidden ? '1' : '0'); paintWallet(); });
   $('#wAcct')?.addEventListener('click', openAccounts);
-  $('#wNets')?.addEventListener('click', openAddresses);
+  $('#wNets')?.addEventListener('click', openTokenManager);
   root.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => warden.openExternal(b.dataset.open)));
   if (walletState.refreshing) $('#wRefresh')?.classList.add('spin');
 }
@@ -910,7 +930,7 @@ function bindHome(root) {
   }));
   root.querySelectorAll('[data-wact]').forEach((b) => (b.onclick = () => {
     const a = b.dataset.wact;
-    if (a === 'send') openSend(); else if (a === 'receive') openReceive();
+    if (a === 'send') openSend(); else if (a === 'receive') openReceive(); else if (a === 'swap') openSwap();
   }));
   const s = $('#wSearch'); if (s) s.oninput = () => { walletState.query = s.value; paintList(); };
   const n = $('#wNet'); if (n) n.onchange = () => { walletState.net = n.value; paintList(); };
@@ -966,6 +986,7 @@ function paintDetail(root) {
         <div class="w-actions small">
           ${actionBtn('send', 'send', 'Send', true)}
           ${actionBtn('receive', 'receive', 'Receive')}
+          ${['eth', 'bsc', 'sol', 'btc'].includes(t.chain) ? actionBtn('swap', 'swap2', 'Swap') : ''}
           ${actionBtn('copy', 'copy', 'Copy address')}
           ${actionBtn('explorer', 'external', 'Explorer')}
         </div>
@@ -989,7 +1010,7 @@ function paintDetail(root) {
   }));
   root.querySelectorAll('[data-wact]').forEach((b) => (b.onclick = () => {
     const a = b.dataset.wact;
-    if (a === 'send') openSend(id); else if (a === 'receive') openReceive(id);
+    if (a === 'send') openSend(id); else if (a === 'receive') openReceive(id); else if (a === 'swap') openSwap(id);
     else if (a === 'copy') copy(addr);
     else warden.openExternal(ch.addrExplorer + addr);
   }));
@@ -1712,41 +1733,422 @@ function showSent(rv, r) {
   $('#wDone').onclick = closeFx;
   $('#wExplorer').onclick = () => warden.openExternal(r.explorer);
   setTimeout(() => refreshBalances(false), 5000);
-  if (walletState.tab === 'history') loadHistory();
+  historyChanged();
+}
+
+// ---------- swap ----------
+// Other services find the route (see src/wallet/swap.js); this is the screen.
+const SW_CHAINS = { eth: 'Ethereum', bsc: 'BNB Chain', sol: 'Solana', btc: 'Bitcoin', tron: 'TRON' };
+const SW_FROM = ['eth', 'bsc', 'sol', 'btc'];
+const SW_NATIVE = { eth: '0x0000000000000000000000000000000000000000', bsc: '0x0000000000000000000000000000000000000000', sol: '11111111111111111111111111111111', btc: 'bitcoin', tron: 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb' };
+let sw = null;
+
+const swWalletTok = (d) => d && walletState.info.tokens.find((t) => t.chain === d.chain && (t.contract ? t.contract.toLowerCase() === String(d.address).toLowerCase() : d.address === SW_NATIVE[d.chain]));
+const swAsDir = (t) => ({ chain: t.chain, address: t.contract || SW_NATIVE[t.chain], symbol: t.symbol, name: t.name, decimals: t.decimals, price: walletState.prices[t.id]?.usd || 0, logo: null });
+function swIcon(d, size) {
+  const wt = d.id ? d : swWalletTok(d);
+  if (wt && !wt.custom) return coinIcon(wt, size);
+  return swLogo(d.logo, d.symbol, size);
+}
+const swLogoCache = new Map();
+function swLogo(url, name, size) {
+  const have = url && swLogoCache.get(url);
+  return `<span class="sw-logo ${have ? 'has' : ''}" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.42)}px${have ? `;background-image:url(&quot;${have}&quot;)` : ''}" ${have ? 'data-done="1"' : ''} data-logo="${esc(url || '')}">${esc(String(name || '?').slice(0, 1).toUpperCase())}</span>`;
+}
+function swLoadLogos(root) {
+  root.querySelectorAll('[data-logo]:not([data-done])').forEach((el) => {
+    el.dataset.done = '1';
+    const url = el.dataset.logo; if (!url) return;
+    W('logo', { url }).then((r) => { if (r && r.ok && r.data) swLogoCache.set(url, r.data); if (r && r.ok && r.data && el.isConnected) { el.style.backgroundImage = `url("${r.data}")`; el.classList.add('has'); } }).catch(() => {});
+  });
+}
+const swNum = (x, max = 6) => { const n = Number(x) || 0; return n === 0 ? '0' : n.toLocaleString('en-US', { maximumFractionDigits: n >= 1000 ? 2 : n >= 1 ? Math.min(4, max) : max, maximumSignificantDigits: n < 1 ? 6 : undefined }); };
+const swBal = (id) => { const t = tokById(id); return t ? unitsNum(walletState.balances[id] || 0, t.decimals) : 0; };
+const swTime = (s) => (!s ? 'A few seconds' : s < 90 ? `About ${Math.max(5, Math.round(s / 5) * 5)} seconds` : `About ${Math.round(s / 60)} minutes`);
+
+async function openSwap(fromId) {
+  const info = walletState.info;
+  const can = info.tokens.filter((t) => SW_FROM.includes(t.chain));
+  let from = can.find((t) => t.id === fromId);
+  if (!from) from = can.slice().sort((a, b) => usdOf(b.id) - usdOf(a.id))[0] || can[0];
+  if (!from) { toast('No swappable coins in this wallet', 'bad'); return; }
+  sw = { from: from.id, to: null, amount: '', slippage: 0.005, options: null, pick: null, quote: null, quoteId: null, at: 0, loading: false, err: null, seq: 0, timer: null, refresh: null, busy: false, view: 'main' };
+  sw.box = modal('<div id="swBody"></div>', 'w-swap');
+  swMain();
+  swDefaultTo();
+}
+window.openSwap = openSwap;
+async function swDefaultTo() {
+  const f = tokById(sw.from), mine = sw;
+  const wantNative = /^(USDT|USDC|DAI)$/i.test(f.symbol) || f.chain === 'btc';
+  const r = await W('swapTokens', { chain: f.chain === 'btc' ? 'eth' : f.chain, q: wantNative ? '' : 'USDC', limit: 12 });
+  if (sw !== mine || sw.to || !r.ok) return;
+  sw.to = r.tokens.find((t) => (wantNative ? t.native : /^USDC$/i.test(t.symbol) && t.ok)) || r.tokens[0] || null;
+  if ($('#swToBtn')) { swPaintTokens(); swQuoteSoon(0); }
+}
+const swAlive = () => sw && sw.box && sw.box.isConnected && $('#wModal') && $('#wModal').contains(sw.box);
+function swStopTimers() { if (sw) { clearTimeout(sw.timer); clearTimeout(sw.refresh); } }
+
+function swMain() {
+  const body = sw.box.querySelector('#swBody');
+  body.innerHTML = `
+    <div class="w-wz-head"><div class="w-wz-kick">Swap</div><h4>Swap coins</h4></div>
+    <div class="sw-card" id="swFromCard">
+      <div class="sw-top"><span>You pay</span><button type="button" class="sw-bal" id="swBal"></button></div>
+      <div class="sw-row"><button type="button" class="sw-tok" id="swFromBtn"></button><input class="sw-amt" id="swAmt" inputmode="decimal" placeholder="0" autocomplete="off" spellcheck="false" maxlength="24"></div>
+      <div class="sw-bot"><span id="swFromNet"></span><span id="swFromUsd"></span></div>
+    </div>
+    <div class="sw-mid"><button type="button" class="sw-flip" id="swFlip" title="Switch the two coins">${icon('swap')}</button></div>
+    <div class="sw-card">
+      <div class="sw-top"><span>You get</span><span id="swVia"></span></div>
+      <div class="sw-row"><button type="button" class="sw-tok" id="swToBtn"></button><div class="sw-out" id="swOut">0</div></div>
+      <div class="sw-bot"><span id="swToNet"></span><span id="swToUsd"></span></div>
+    </div>
+    <div class="sw-info" id="swInfo"></div>
+    <p class="w-err sw-err" id="swErr"></p>
+    <button type="button" class="btn primary sw-go" id="swGo" disabled>Enter an amount</button>`;
+  const amt = $('#swAmt');
+  amt.value = sw.amount;
+  amt.oninput = () => {
+    let v = amt.value.replace(/,/g, '.').replace(/[^\d.]/g, ''); const i = v.indexOf('.');
+    if (i >= 0) v = v.slice(0, i + 1) + v.slice(i + 1).replace(/\./g, '');
+    if (v !== amt.value) amt.value = v;
+    sw.amount = v; sw.quote = null; sw.err = null; swPaintQuote(); swQuoteSoon(450);
+  };
+  $('#swFromBtn').onclick = () => swPicker('from');
+  $('#swToBtn').onclick = () => swPicker('to');
+  $('#swBal').onclick = () => {
+    const t = tokById(sw.from); let b = swBal(sw.from);
+    if (!t.contract) b = Math.max(0, b - ({ eth: 0.004, bsc: 0.002, sol: 0.01, btc: 0.00003 }[t.chain] || 0));   // leave room for the network fee
+    sw.amount = b > 0 ? String(Number(b.toFixed(Math.min(t.decimals, 8)))) : ''; amt.value = sw.amount; sw.quote = null; sw.err = null; swPaintQuote(); swQuoteSoon(0);
+  };
+  $('#swFlip').onclick = () => {
+    const wt = swWalletTok(sw.to);
+    if (!wt || !SW_FROM.includes(wt.chain)) { toast(sw.to ? `You can swap from ${sw.to.symbol} once it is in your wallet` : 'Pick the coin you want first'); return; }
+    const oldFrom = tokById(sw.from);
+    sw.from = wt.id; sw.to = swAsDir(oldFrom);
+    if (sw.quote) sw.amount = String(Number(Number(sw.quote.toAmount).toFixed(8)));
+    sw.quote = null; sw.err = null;
+    $('#swFlip').classList.remove('spin'); void $('#swFlip').offsetWidth; $('#swFlip').classList.add('spin');
+    amt.value = sw.amount; swPaintTokens(); swQuoteSoon(0);
+  };
+  $('#swGo').onclick = () => { if (sw.err) swQuoteSoon(0); else if (sw.quote) swConfirm(); };
+  swPaintTokens();
+  setTimeout(() => amt.focus(), 120);
+}
+function swTokBtn(d, net) {
+  return d ? `${swIcon(d, 30)}<span class="sw-tok-t"><b>${esc(d.symbol)}</b></span>${icon('chevron')}` : `<span class="sw-tok-t"><b>Pick a coin</b></span>${icon('chevron')}`;
+}
+function swPaintTokens() {
+  const f = tokById(sw.from);
+  $('#swFromBtn').innerHTML = swTokBtn(f);
+  $('#swToBtn').innerHTML = swTokBtn(sw.to);
+  $('#swFromNet').textContent = 'on ' + SW_CHAINS[f.chain];
+  $('#swToNet').textContent = sw.to ? 'on ' + SW_CHAINS[sw.to.chain] : '';
+  $('#swBal').innerHTML = `Balance <b>${esc(swNum(swBal(sw.from)))}</b> <i>Max</i>`;
+  swLoadLogos(sw.box);
+  swPaintQuote();
+}
+function swPaintQuote() {
+  if (!$('#swGo')) return;
+  const f = tokById(sw.from), q = sw.quote, n = parseFloat(sw.amount) || 0, go = $('#swGo'), out = $('#swOut');
+  const price = walletState.prices[sw.from]?.usd || 0;
+  $('#swFromUsd').textContent = n ? (q && q.fromUsd ? fmtUsd(q.fromUsd) : price ? fmtUsd(n * price) : '') : '';
+  out.classList.toggle('load', sw.loading && !q);
+  out.classList.toggle('has', !!q);
+  out.textContent = q ? swNum(q.toAmount) : sw.loading ? '' : '0';
+  $('#swToUsd').textContent = q && q.toUsd ? fmtUsd(q.toUsd) : '';
+  $('#swVia').textContent = q ? `via ${swSvcName(q)}` : '';
+  $('#swErr').textContent = sw.err || '';
+  const short = n > swBal(sw.from) + 1e-12;
+  go.disabled = true; go.classList.remove('wait');
+  if (!sw.to) go.textContent = 'Pick the coin you want';
+  else if (!n) go.textContent = 'Enter an amount';
+  else if (short) go.textContent = `Not enough ${f.symbol}`;
+  else if (sw.loading && !q) { go.textContent = 'Finding the best price'; go.classList.add('wait'); }
+  else if (sw.err) { go.textContent = 'Try again'; go.disabled = false; }
+  else if (q) { go.textContent = 'Review swap'; go.disabled = false; }
+  else go.textContent = 'Enter an amount';
+  const info = $('#swInfo');
+  if (!q) { info.classList.remove('on'); return; }
+  const slip = [0.001, 0.005, 0.01, 0.03].map((s) => `<button type="button" class="sw-chip ${s === sw.slippage ? 'on' : ''}" data-slip="${s}">${s * 100}%</button>`).join('');
+  const opts = sw.options && sw.options.length ? sw.options : [q];
+  const bestOut = Math.max(...opts.map((o) => Number(o.toAmount))), minSec = Math.min(...opts.map((o) => o.seconds || 0));
+  const toWt = swWalletTok(sw.to), toCoin = toWt && !toWt.custom ? `data-right-coin="${esc(toWt.symbol)}"` : `data-right-logo="${esc(sw.to.logo || '')}" data-right-name="${esc(sw.to.symbol)}"`;
+  const opt = (o) => {
+    const best = Number(o.toAmount) === bestOut, d = bestOut > 0 ? (Number(o.toAmount) - bestOut) / bestOut : 0;
+    const tag = best ? (opts.length > 1 ? 'Best price' : '') : `${(d * 100).toFixed(Math.abs(d) < 0.001 ? 3 : 2)}%${(o.seconds || 0) === minSec && opts.some((x) => (x.seconds || 0) > minSec) ? ' · fastest' : ''}`;
+    return `<option value="${esc(o.service)}" ${o.service === q.service ? 'selected' : ''} data-logo="${esc(o.logo || '')}" data-sub="${esc(swTime(o.seconds))} · fees ${fmtUsd((o.gasUsd || 0) + (o.feeUsd || 0))}"
+      data-right="${esc(swNum(o.toAmount))}" ${toCoin} data-right-sub="${esc(tag)}" data-tone="${best ? 'up' : 'down'}">${esc(swSvcName(o))}</option>`;
+  };
+  info.innerHTML = `
+    <div class="sw-svc-h"><span>Service</span><span>${opts.length > 1 ? `${opts.length} to choose from` : 'only one for this pair'}</span></div>
+    <select class="input sw-svc-sel" id="swSvc">${opts.map(opt).join('')}</select>
+    <div class="sw-box">
+    <div class="sw-line"><span>Rate</span><b>1 ${esc(f.symbol)} = ${esc(swNum(q.rate))} ${esc(sw.to.symbol)}</b></div>
+    <div class="sw-line"><span>Fees</span><b>${fmtUsd((q.gasUsd || 0) + (q.feeUsd || 0))} <i>network ${fmtUsd(q.gasUsd || 0)} + service ${fmtUsd(q.feeUsd || 0)}</i></b></div>
+    <div class="sw-line"><span>Slippage</span><span class="sw-chips">${slip}</span></div></div>`;
+  info.classList.add('on');
+  swLoadLogos(info);
+  $('#swSvc').onchange = (e) => swPickService(e.target.value);
+  info.querySelectorAll('[data-slip]').forEach((b) => (b.onclick = () => { sw.slippage = Number(b.dataset.slip); sw.quote = null; swPaintQuote(); swQuoteSoon(0); }));
+}
+function swQuoteSoon(ms) {
+  swStopTimers();
+  const n = parseFloat(sw.amount) || 0;
+  if (!sw.to || !n) { sw.loading = false; swPaintQuote(); return; }
+  sw.loading = true; swPaintQuote();
+  sw.timer = setTimeout(swQuote, ms);
+}
+// swQuote()        asks every service and lists them; the one picked before stays picked
+// swQuote(service) refreshes only that service's price
+async function swQuote(service) {
+  const mine = sw, seq = ++sw.seq;
+  clearTimeout(sw.refresh);
+  const r = await W('swapQuote', { fromId: sw.from, to: { chain: sw.to.chain, address: sw.to.address }, amount: sw.amount, slippage: sw.slippage, service: service || undefined }).catch((e) => ({ ok: false, error: e.message }));
+  if (sw !== mine || seq !== sw.seq || !swAlive()) return;
+  sw.loading = false;
+  if (!r.ok) { sw.quote = null; sw.quoteId = null; sw.err = r.error || 'No price available'; if (!service) sw.options = null; }
+  else {
+    const now = Date.now(), fresh = r.options.map((o) => ({ ...o, at: now }));
+    if (service && sw.options) { sw.options = sw.options.map((o) => fresh.find((f) => f.service === o.service) || o); for (const f of fresh) if (!sw.options.some((o) => o.service === f.service)) sw.options.push(f); }
+    else sw.options = fresh;
+    const chosen = sw.options.find((o) => o.service === (service || sw.pick)) || sw.options[0];
+    sw.quote = chosen; sw.quoteId = chosen.quoteId; sw.at = chosen.at; sw.err = null;
+  }
+  if (sw.view === 'confirm') swConfirm(true); else swPaintQuote();
+  if (r.ok && !sw.busy) sw.refresh = setTimeout(() => { if (swAlive() && !sw.busy && sw.quote && (sw.view === 'confirm' || sw.view === 'main')) swQuote(sw.quote.service); }, 42_000);   // prices go stale: keep the picked one fresh
+}
+const swSvcName = (o) => (o.provider === 'Jupiter' ? 'Jupiter' : o.via);
+function swPickService(key) {
+  const o = (sw.options || []).find((x) => x.service === key); if (!o) return;
+  sw.pick = key;
+  if (Date.now() - o.at > 45_000) { sw.quote = o; sw.quoteId = null; swPaintQuote(); swQuote(key); return; }
+  sw.quote = o; sw.quoteId = o.quoteId; sw.at = o.at; swPaintQuote();
+}
+
+// ---- coin picker (also used by "Browse all coins" in Manage coins)
+function swPickerUi(host, { title, side, onPick, onBack }) {
+  const info = walletState.info;
+  let chain = 'all', q = '', seq = 0, t = null;
+  const chains = side === 'from' ? SW_FROM : ['eth', 'bsc', 'sol', 'btc', 'tron'];
+  host.innerHTML = `
+    <div class="sw-ph">${onBack ? `<button type="button" class="sw-back" id="swBack">${icon('chevron')}</button>` : ''}<h4>${esc(title)}</h4></div>
+    <div class="sw-search"><span>${icon('search')}</span><input id="swQ" placeholder="${side === 'from' ? 'Search your coins' : 'Search by name, symbol or address'}" autocomplete="off" spellcheck="false"></div>
+    <div class="sw-chips sw-nets">${['all', ...chains].map((c) => `<button type="button" class="sw-chip ${c === 'all' ? 'on' : ''}" data-net="${c}">${c === 'all' ? 'All' : esc(SW_CHAINS[c])}</button>`).join('')}</div>
+    <div class="sw-list" id="swList"></div>`;
+  const list = host.querySelector('#swList');
+  const row = (d, right, i) => `<button type="button" class="sw-item" data-i="${i}" style="--i:${Math.min(i, 14)}">${swIcon(d, 36)}
+      <span class="sw-item-t"><b>${esc(d.symbol)}</b><span>${esc(d.name)} · ${esc(SW_CHAINS[d.chain] || info.chains[d.chain]?.name || d.chain)}</span></span><span class="sw-item-r">${right}</span></button>`;
+  const show = (items, rights) => {
+    list.innerHTML = items.length ? items.map((d, i) => row(d, rights[i], i)).join('') : `<div class="sw-empty">${q ? 'Nothing found. Try the contract address.' : 'No coins here yet.'}</div>`;
+    list.scrollTop = 0;
+    list.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => onPick(items[Number(b.dataset.i)])));
+    swLoadLogos(list);
+  };
+  const load = async () => {
+    const my = ++seq;
+    if (side === 'from') {
+      const s = q.toLowerCase();
+      const items = info.tokens.filter((x) => SW_FROM.includes(x.chain) && (chain === 'all' || x.chain === chain) && (!s || x.symbol.toLowerCase().includes(s) || x.name.toLowerCase().includes(s)))
+        .sort((a, b) => usdOf(b.id) - usdOf(a.id) || swBal(b.id) - swBal(a.id));
+      show(items, items.map((x) => `<b>${esc(swNum(swBal(x.id)))}</b><span>${fmtUsd(usdOf(x.id))}</span>`));
+      return;
+    }
+    if (!list.children.length) list.innerHTML = '<div class="sw-empty sw-wait">Loading coins</div>';
+    const r = await W('swapTokens', { chain, q, limit: 80 }).catch((e) => ({ ok: false, error: e.message }));
+    if (my !== seq || !list.isConnected) return;
+    if (!r.ok) { list.innerHTML = `<div class="sw-empty">${esc(r.error || 'Could not load coins')}</div>`; return; }
+    show(r.tokens, r.tokens.map((x) => { const wt = swWalletTok(x), b = wt ? swBal(wt.id) : 0; return b > 0 ? `<b>${esc(swNum(b))}</b><span>${x.price ? fmtPrice(x.price) : ''}</span>` : `<b>${x.price ? fmtPrice(x.price) : ''}</b>${wt ? '<span>in your list</span>' : ''}`; }));
+  };
+  host.querySelector('#swQ').oninput = (e) => { q = e.target.value.trim(); clearTimeout(t); t = setTimeout(load, side === 'from' ? 0 : 220); };
+  host.querySelectorAll('[data-net]').forEach((b) => (b.onclick = () => { chain = b.dataset.net; host.querySelectorAll('[data-net]').forEach((x) => x.classList.toggle('on', x === b)); load(); }));
+  if (onBack) host.querySelector('#swBack').onclick = onBack;
+  load();
+  setTimeout(() => host.querySelector('#swQ')?.focus(), 120);
+}
+function swPicker(side) {
+  swStopTimers(); sw.seq++; sw.loading = false; sw.view = 'pick';
+  swPickerUi(sw.box.querySelector('#swBody'), {
+    title: side === 'from' ? 'You pay' : 'You get', side,
+    onBack: () => { sw.view = 'main'; swMain(); swQuoteSoon(0); },
+    onPick: (d) => {
+      if (side === 'from') { sw.from = d.id; const to = sw.to && swWalletTok(sw.to); if (to && to.id === d.id) sw.to = null; }
+      else { const f = tokById(sw.from), wt = swWalletTok(d); if (wt && wt.id === f.id) { toast('Pick two different coins'); return; } sw.to = d; }
+      sw.quote = null; sw.err = null; sw.view = 'main'; swMain(); swQuoteSoon(0);
+    },
+  });
+}
+
+// ---- review, send, result
+function swConfirm(refreshed) {
+  const f = tokById(sw.from), q = sw.quote, body = sw.box.querySelector('#swBody');
+  sw.view = 'confirm';
+  if (!q) { sw.view = 'main'; swMain(); return; }
+  const loss = q.impact != null && q.impact < -0.03;
+  body.innerHTML = `
+    <div class="w-wz-head"><div class="w-wz-kick">Review</div><h4>Confirm swap</h4></div>
+    <div class="sw-rev">
+      <div class="sw-rev-side">${swIcon(f, 40)}<b>${esc(swNum(q.fromAmount))} ${esc(f.symbol)}</b><span>${esc(SW_CHAINS[f.chain])}${q.fromUsd ? ' · ' + fmtUsd(q.fromUsd) : ''}</span></div>
+      <div class="sw-rev-arrow">${icon('chevron')}</div>
+      <div class="sw-rev-side">${swIcon(sw.to, 40)}<b>${esc(swNum(q.toAmount))} ${esc(sw.to.symbol)}</b><span>${esc(SW_CHAINS[sw.to.chain])}${q.toUsd ? ' · ' + fmtUsd(q.toUsd) : ''}</span></div>
+    </div>
+    <div class="sw-box sw-box-rev">
+      <div class="sw-line"><span>Rate</span><b>1 ${esc(f.symbol)} = ${esc(swNum(q.rate))} ${esc(sw.to.symbol)}</b></div>
+      <div class="sw-line"><span>You get at least</span><b>${esc(swNum(q.toMin))} ${esc(sw.to.symbol)}</b></div>
+      <div class="sw-line"><span>Service</span><b class="sw-svc-in">${swLogo(q.logo, swSvcName(q), 18)}${esc(swSvcName(q))} <i>${q.provider === 'Jupiter' ? 'route ' + esc(q.via) : 'through ' + esc(q.provider)}</i></b></div>
+      <div class="sw-line"><span>Fees</span><b>${fmtUsd((q.gasUsd || 0) + (q.feeUsd || 0))} <i>network ${fmtUsd(q.gasUsd || 0)} + service ${fmtUsd(q.feeUsd || 0)}</i></b></div>
+      <div class="sw-line"><span>Time</span><b>${esc(swTime(q.seconds))}</b></div>
+      <div class="sw-line"><span>Arrives at</span><b class="mono">${esc(short(q.toAddress))} <i>your ${esc(SW_CHAINS[sw.to.chain])} address</i></b></div>
+    </div>
+    ${q.needsApproval ? `<p class="sw-note">${icon('info')}<span>${esc(f.symbol)} needs a one-time approval for exactly this amount first, so this is two transactions and two network fees.</span></p>` : ''}
+    ${loss ? `<p class="sw-note bad">${icon('alert')}<span>You get about ${Math.abs(q.impact * 100).toFixed(1)}% less value than you pay. That is a poor price for this pair.</span></p>` : ''}
+    <p class="w-err sw-err" id="swErr">${refreshed === 'moved' ? 'The price was updated. Check it and confirm again.' : ''}</p>
+    <div class="w-modal-foot sw-foot"><button type="button" class="btn" id="swBackBtn">Back</button><button type="button" class="btn primary" id="swYes">Swap now</button></div>`;
+  swLoadLogos(body);
+  $('#swBackBtn').onclick = () => { sw.view = 'main'; swMain(); };
+  $('#swYes').onclick = swSend;
+}
+async function swSend() {
+  if (sw.busy) return;
+  const f = tokById(sw.from), yes = $('#swYes'), back = $('#swBackBtn'), err = $('#swErr');
+  if (Date.now() - sw.at > 50_000 || !sw.quoteId) {              // too old to send: get a fresh price and ask again
+    yes.disabled = true; yes.textContent = 'Updating the price'; yes.classList.add('wait');
+    swStopTimers(); const old = sw.quote; await swQuote(old && old.service);
+    if (sw.view === 'confirm' && sw.quote && $('#swErr') && old && Number(sw.quote.toMin) < Number(old.toMin) * 0.995) $('#swErr').textContent = 'The price was updated. Check it and confirm again.';
+    else if (sw.view === 'confirm' && sw.quote) return swSend();
+    if (!sw.quote && sw.view === 'confirm') { sw.view = 'main'; swMain(); swPaintQuote(); }
+    return;
+  }
+  sw.busy = true; swStopTimers();
+  yes.disabled = true; back.disabled = true; yes.classList.add('wait'); yes.textContent = 'Sending the swap'; err.textContent = '';
+  const id = sw.quoteId, mine = sw;
+  const poll = setInterval(async () => {
+    const s = await W('swapStage', { quoteId: id }).catch(() => null);
+    if (s && s.ok && s.stage && sw === mine && yes.isConnected) yes.textContent = s.stage === 'approve' ? `Approving ${f.symbol}` : 'Sending the swap';
+  }, 900);
+  const r = await W('swapSign', { quoteId: id }).catch((e) => ({ ok: false, error: e.message }));
+  clearInterval(poll);
+  if (sw !== mine) return;
+  sw.busy = false; sw.quoteId = null;
+  if (!r.ok) {
+    if (!swAlive()) { toast(r.error || 'Swap failed', 'bad'); return; }
+    yes.disabled = false; back.disabled = false; yes.classList.remove('wait'); yes.textContent = 'Try again'; err.textContent = r.error || 'Swap failed';
+    sw.at = 0;
+    return;
+  }
+  const st = await W('state').catch(() => null);
+  if (st && st.ok) walletState.info = st;
+  if (r.toTokenId && walletState.shown) { walletState.shown.add(r.toTokenId); saveShown(); }
+  swDone(r);
+}
+function swDone(r) {
+  const f = tokById(sw.from), q = sw.quote, to = sw.to, mine = sw;
+  if (!swAlive()) { toast('Swap sent'); return; }
+  sw.view = 'done';
+  sw.box.querySelector('#swBody').innerHTML = `
+    <div class="sw-done" id="swDone">
+      <div class="sw-pair"><span class="sw-pair-c">${swIcon(f, 52)}</span><span class="sw-flow"><i></i><i></i><i></i><i></i><i></i></span><span class="sw-pair-c to">${swIcon(to, 52)}<span class="sw-badge">${icon('check')}</span></span></div>
+      <h4 id="swDoneT">Swap sent</h4>
+      <p class="muted" id="swDoneP">Your ${esc(f.symbol)} is on its way. ${esc(to.symbol)} arrives in your wallet when the swap settles.</p>
+      <div class="sw-box sw-box-rev">
+        <div class="sw-line"><span>You paid</span><b>${esc(swNum(q.fromAmount))} ${esc(f.symbol)}</b></div>
+        <div class="sw-line"><span>You get</span><b>about ${esc(swNum(q.toAmount))} ${esc(to.symbol)}</b></div>
+        <div class="sw-line"><span>Service</span><b class="sw-svc-in">${swLogo(q.logo, swSvcName(q), 18)}${esc(swSvcName(q))}</b></div>
+        <div class="sw-line"><span>Status</span><span class="sw-track" id="swTrack"><i></i><span>Waiting for the network</span></span></div>
+      </div></div>
+    <div class="w-modal-foot sw-foot"><button type="button" class="btn" id="swExp">${icon('external')}Explorer</button><button type="button" class="btn primary" id="swOk">Done</button></div>`;
+  swLoadLogos(sw.box);
+  $('#swExp').onclick = () => warden.openExternal(r.explorer);
+  $('#swOk').onclick = closeModal;
+  paintWallet(); setTimeout(() => refreshBalances(false), 4000); refreshPrices(); historyChanged();
+  let n = 0;
+  const tick = async () => {
+    const s = await W('swapStatus', r.track).catch(() => null);
+    const live = sw === mine && swAlive() && $('#swTrack');
+    if (s && s.ok && s.state === 'done') {
+      refreshBalances(false); setTimeout(() => refreshBalances(false), 8000); historyChanged();
+      if (live) { $('#swTrack').className = 'sw-track ok'; $('#swTrack').innerHTML = `${icon('check')}<span>Completed</span>`; $('#swDoneT').textContent = 'Swap complete'; $('#swDoneP').textContent = `${to.symbol} is in your wallet.`; $('#swDone').classList.add('ok'); }
+      else toast(`Swap complete: ${to.symbol} is in your wallet`);
+      return;
+    }
+    if (s && s.ok && s.state === 'failed') {
+      if (live) { $('#swTrack').className = 'sw-track bad'; $('#swTrack').innerHTML = `${icon('alert')}<span>${esc(s.detail || 'The swap failed on-chain. Check the explorer.')}</span>`; $('#swDoneT').textContent = 'Swap failed'; $('#swDone').classList.add('bad'); }
+      else toast('A swap failed on-chain. Check the explorer.', 'bad');
+      return;
+    }
+    if (live && s && s.ok && s.detail) $('#swTrack').querySelector('span').textContent = s.detail;
+    if (++n < 240) setTimeout(tick, n < 20 ? 3000 : 8000);
+  };
+  setTimeout(tick, 2500);
+}
+
+// "Browse all coins": the swap services' whole directory, to add any coin to the list
+function openTokenBrowser() {
+  const box = modal('<div id="swBody"></div>', 'w-swap');
+  swPickerUi(box.querySelector('#swBody'), {
+    title: 'Add a coin', side: 'to',
+    onPick: async (d) => {
+      const wt = swWalletTok(d);
+      if (wt) { walletState.shown.add(wt.id); saveShown(); paintWallet(); toast(`${wt.symbol} is in your list`); return; }
+      const r = await W('addListed', { chain: d.chain, address: d.address });
+      if (!r.ok) { toast(r.error, 'bad'); return; }
+      walletState.info = r.state;
+      walletState.shown.add(r.token.id); saveShown();
+      toast(`${r.token.symbol} added`);
+      paintWallet(); refreshBalances(true); refreshPrices();
+    },
+  });
 }
 
 // ---------- manage coins ----------
 function openTokenManager() {
   const info = walletState.info;
-  const row = (t) => {
-    const on = walletState.shown.has(t.id);
-    return `<div class="w-tm-row">
-      ${coinIcon(t, 34)}
-      <span class="w-tm-name"><b>${esc(t.name)}</b><span>${esc(t.symbol)} · ${esc(info.chains[t.chain].name)}${t.custom ? ' · custom' : ''}</span></span>
-      <button type="button" class="w-switch ${on ? 'on' : ''}" data-tog="${esc(t.id)}" role="switch" aria-checked="${on}"><i></i></button>
-    </div>`;
+  let net = 'all', q = '';
+  const m = modal(`
+    <div class="w-wz-head"><div class="w-wz-kick">Coins</div><h4>Your coin list</h4></div>
+    <div class="sw-search"><span>${icon('search')}</span><input id="wTmQ" placeholder="Search your coins" autocomplete="off" spellcheck="false"></div>
+    <div class="sw-chips sw-nets" id="wTmNets"><button type="button" class="sw-chip on" data-net="all">All</button>${Object.entries(info.chains).filter(([k]) => info.tokens.some((t) => t.chain === k)).map(([k, c]) => `<button type="button" class="sw-chip" data-net="${k}">${esc(c.name)}</button>`).join('')}</div>
+    <div class="tm-bar"><span id="wTmCount"></span><button type="button" class="tm-zero" id="wTmZero" role="switch" aria-checked="${walletState.hideZero}"><span>Hide empty</span><span class="w-switch ${walletState.hideZero ? 'on' : ''}"><i></i></span></button></div>
+    <div class="sw-list tm-list" id="wTmList"></div>
+    <div class="tm-foot">
+      <button type="button" class="tm-tile" id="wTmBrowse"><span class="tm-tile-i">${icon('search')}</span><span><b>Browse all coins</b><span>Thousands, from the swap services</span></span></button>
+      <button type="button" class="tm-tile" id="wTmAdd"><span class="tm-tile-i">${icon('plus')}</span><span><b>Add by address</b><span>Paste a contract</span></span></button>
+      <button type="button" class="tm-tile" id="wTmAddr"><span class="tm-tile-i">${icon('receive')}</span><span><b>Your addresses</b><span>On every network</span></span></button>
+    </div>`, 'w-swap w-tm');
+  const list = m.querySelector('#wTmList');
+  const paint = () => {
+    const s = q.toLowerCase();
+    const items = info.tokens.filter((t) => (net === 'all' || t.chain === net) && (!s || t.symbol.toLowerCase().includes(s) || t.name.toLowerCase().includes(s)))
+      .sort((a, b) => usdOf(b.id) - usdOf(a.id));
+    m.querySelector('#wTmCount').textContent = `${info.tokens.filter((t) => walletState.shown.has(t.id)).length} of ${info.tokens.length} shown`;
+    list.innerHTML = items.length ? items.map((t, i) => {
+      const on = walletState.shown.has(t.id), bal = swBal(t.id);
+      return `<button type="button" class="sw-item tm-item ${on ? 'on' : ''}" data-tog="${esc(t.id)}" role="switch" aria-checked="${on}" style="--i:${Math.min(i, 14)}">${coinIcon(t, 36)}
+        <span class="sw-item-t"><b>${esc(t.symbol)}</b><span>${esc(t.name)} · ${esc(info.chains[t.chain].name)}${t.custom ? ' · added by you' : ''}</span></span>
+        <span class="sw-item-r">${bal > 0 ? `<b>${esc(swNum(bal))}</b><span>${fmtUsd(usdOf(t.id))}</span>` : ''}</span>
+        <span class="w-switch ${on ? 'on' : ''}"><i></i></span></button>`;
+    }).join('') : '<div class="sw-empty">No coin with that name in your list. Try "Browse all coins".</div>';
+    list.querySelectorAll('[data-tog]').forEach((b) => (b.onclick = () => {
+      const id = b.dataset.tog;
+      if (walletState.shown.has(id)) walletState.shown.delete(id); else walletState.shown.add(id);
+      const on = walletState.shown.has(id);
+      b.classList.toggle('on', on); b.setAttribute('aria-checked', on); b.querySelector('.w-switch').classList.toggle('on', on);
+      m.querySelector('#wTmCount').textContent = `${info.tokens.filter((t) => walletState.shown.has(t.id)).length} of ${info.tokens.length} shown`;
+      saveShown(); paintList();
+    }));
   };
-  const m = modal(`<h3>Manage coins</h3>
-    <p class="muted">Pick which coins show in your list. Hidden ones stay in your wallet — you just won't see them here.</p>
-    <div class="w-tm-row w-tm-opt">
-      <span class="w-tm-name"><b>Hide empty balances</b><span>Only show coins you hold</span></span>
-      <button type="button" class="w-switch ${walletState.hideZero ? 'on' : ''}" id="wTmZero" role="switch" aria-checked="${walletState.hideZero}"><i></i></button>
-    </div>
-    <div class="w-tm-list">${info.tokens.map(row).join('')}</div>
-    <div class="w-modal-foot"><button class="btn primary" id="wTmAdd">${icon('plus')}Add custom token</button></div>`, 'wide');
-  m.querySelectorAll('[data-tog]').forEach((sw) => (sw.onclick = () => {
-    const id = sw.dataset.tog;
-    if (walletState.shown.has(id)) walletState.shown.delete(id); else walletState.shown.add(id);
-    const on = walletState.shown.has(id);
-    sw.classList.toggle('on', on); sw.setAttribute('aria-checked', on);
-    saveShown(); paintList();
-  }));
+  m.querySelector('#wTmQ').oninput = (e) => { q = e.target.value.trim(); paint(); };
+  m.querySelectorAll('[data-net]').forEach((b) => (b.onclick = () => { net = b.dataset.net; m.querySelectorAll('[data-net]').forEach((x) => x.classList.toggle('on', x === b)); paint(); list.scrollTop = 0; }));
   $('#wTmZero').onclick = () => {
     walletState.hideZero = !walletState.hideZero;
-    const sw = $('#wTmZero'); sw.classList.toggle('on', walletState.hideZero); sw.setAttribute('aria-checked', walletState.hideZero);
+    const z = $('#wTmZero'); z.querySelector('.w-switch').classList.toggle('on', walletState.hideZero); z.setAttribute('aria-checked', walletState.hideZero);
     paintList();
   };
   $('#wTmAdd').onclick = openAddToken;
+  $('#wTmBrowse').onclick = openTokenBrowser;
+  $('#wTmAddr').onclick = openAddresses;
+  paint();
 }
 
 // ---------- add custom token ----------

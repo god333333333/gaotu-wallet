@@ -422,11 +422,49 @@ async function addToken({ chain, contract }) {
 }
 
 // ---- IPC -------------------------------------------------------------------
+// ---- swaps (see swap.js) ------------------------------------------------------
+const swap = require('./swap').create({
+  activeAccount: () => activeAccount(),
+  active: () => store.active,
+  allTokens: () => allTokens(),
+  deriveKeys: () => { const { wallet } = activeAccount(); return keys.deriveAccount(dec(wallet.seed), store.active.account).keys; },
+  solSource: (addresses, tokenId) => solSource(addresses, tokenId),
+  logLocal: (item) => logLocal(item),
+  // the coin you swapped into is added to the list if it is not there yet
+  addCustomToken: (t) => {
+    const native = require('./swap').NATIVE[t.chain];
+    const all = allTokens();
+    const hit = t.native || t.address === native ? all.find((x) => x.chain === t.chain && !x.contract) : all.find((x) => x.chain === t.chain && x.contract && x.contract.toLowerCase() === t.address.toLowerCase());
+    if (hit) return hit.id;
+    if (!CHAINS[t.chain] || t.chain === 'btc') return null;
+    const n = { id: `${t.chain}:${t.address}`, chain: t.chain, contract: t.address, symbol: String(t.symbol).slice(0, 12), name: String(t.name).slice(0, 40), decimals: t.decimals, cg: null, custom: true, auto: true };
+    store.customTokens.push(n); save(); priceCache.at = 0;
+    return n.id;
+  },
+});
+
 function register({ requireUnlocked, attemptPin }) {
   const h = (name, fn) => ipcMain.handle(name, requireUnlocked(async (_e, arg) => {
     try { return { ok: true, ...(await fn(arg || {})) }; } catch (e) { return { ok: false, error: e.message }; }
   }));
   h('wallet:state', () => { const s = publicState(); ensureActiveXmrBg(); return s; });
+  h('wallet:swapTokens', (a) => swap.searchTokens(a));
+  h('wallet:swapQuote', (a) => swap.quote(a));
+  h('wallet:swapSign', (a) => swap.sign(a));
+  h('wallet:swapStage', (a) => swap.stage(a));
+  h('wallet:swapStatus', (a) => swap.status(a));
+  h('wallet:logo', (a) => swap.logo(a));
+  h('wallet:addListed', async ({ chain, address }) => {       // add a coin from the directory to the list
+    const r = await swap.searchTokens({ chain, q: String(address || ''), limit: 5 });
+    const t = r.tokens.find((x) => x.chain === chain && x.address.toLowerCase() === String(address).toLowerCase());
+    if (!t) throw new Error('Token not found');
+    if (t.native) throw new Error('That coin is already in the list');
+    load();
+    if (allTokens().some((x) => x.chain === chain && x.contract && x.contract.toLowerCase() === t.address.toLowerCase())) throw new Error('Token is already in the list');
+    const n = { id: `${chain}:${t.address}`, chain, contract: t.address, symbol: t.symbol.slice(0, 12), name: t.name.slice(0, 40), decimals: t.decimals, cg: null, custom: true };
+    store.customTokens.push(n); save(); priceCache.at = 0;
+    return { token: n, state: publicState() };
+  });
   h('wallet:create', ({ name }) => {
     ensureWallet();
     const m = keys.newMnemonic();

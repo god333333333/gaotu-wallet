@@ -5,7 +5,10 @@
 // rest of the code keeps using .value and 'change' as before.
 // Optional per-<option> data: data-coin (logo symbol), data-badge (network
 // logo symbol), data-icon (app icon name), data-sub (second line),
-// data-right (text on the right, e.g. a balance).
+// data-right (text on the right, e.g. a balance), data-logo (remote logo, loaded
+// through the app; the text's first letter shows until it arrives), data-right-coin /
+// data-right-logo (small coin after the right text), data-right-sub (second line on
+// the right), data-tone (up | down: colours the right side).
 (() => {
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const CHEV = '<svg class="fs-chev" viewBox="0 0 12 12"><path d="M2.5 4.5L6 8l3.5-3.5"/></svg>';
@@ -18,6 +21,7 @@
       const badge = d.badge && d.badge !== d.coin ? `<span class="fs-badge">${coinSvg(d.badge, Math.round(size * 0.45))}</span>` : '';
       return `<span class="fs-ic coin" style="width:${size}px;height:${size}px">${coinSvg(d.coin, size)}${badge}</span>`;
     }
+    if (d.logo != null && window.swLogo) return `<span class="fs-ic logo">${window.swLogo(d.logo, o.textContent, size)}</span>`;
     if (d.icon && window.icon) return `<span class="fs-ic app">${icon(d.icon)}</span>`;
     return '';
   }
@@ -25,7 +29,8 @@
     if (!o) return '';
     const d = o.dataset;
     return `${iconOf(o, size)}<span class="fs-txt"><b>${esc(o.textContent)}</b>${d.sub ? `<span>${esc(d.sub)}</span>` : ''}</span>` +
-      (d.right ? `<span class="fs-right">${esc(d.right)}</span>` : '');
+      (d.right ? `<span class="fs-right ${d.tone === 'up' || d.tone === 'down' ? d.tone : ''} ${d.rightSub ? 'two' : ''}"><span class="fs-amt">${esc(d.right)}${
+        d.rightCoin && window.coinSvg ? coinSvg(d.rightCoin, 16) : d.rightLogo != null && window.swLogo ? window.swLogo(d.rightLogo, d.rightName || '?', 16) : ''}</span>${d.rightSub ? `<em>${esc(d.rightSub)}</em>` : ''}</span>` : '');
   }
 
   function enhance(sel) {
@@ -40,7 +45,8 @@
     sel.after(btn);
     const paint = () => { btn.innerHTML = optHtml(sel.selectedOptions[0], btn.classList.contains('compact') ? 20 : 26, true) + CHEV; };
     paint();
-    sel.addEventListener('change', paint);
+    if (window.swLoadLogos) window.swLoadLogos(btn);
+    sel.addEventListener('change', () => { paint(); if (window.swLoadLogos) window.swLoadLogos(btn); });
     // toggle on mousedown + stopPropagation so the global "close on mousedown" can't race a reopen
     btn.addEventListener('mousedown', (e) => { e.stopPropagation(); if (open && open.sel === sel) close(); else show(sel, btn); });
     btn.addEventListener('keydown', (e) => {
@@ -56,6 +62,7 @@
     const opts = [...sel.options];
     list.innerHTML = opts.map((o, i) => `<div class="fs-opt ${o.selected ? 'sel' : ''}" role="option" data-i="${i}">${optHtml(o, 28, false)}<span class="fs-check">${o.selected && window.icon ? icon('check') : ''}</span></div>`).join('');
     document.body.appendChild(list);
+    if (window.swLoadLogos) window.swLoadLogos(list);
     // place under the button, or above it when there is no room below
     const r = btn.getBoundingClientRect();
     const w = Math.max(r.width, 230);

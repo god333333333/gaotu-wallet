@@ -10,7 +10,7 @@
 //
 // Weapons pop into their hands at random. Bullets, arrows, rockets and grenades
 // hit the same walls, so labels are cover. Nobody dies: a fighter at zero health
-// is knocked out for five seconds, then gets up where he fell.
+// is knocked out for two seconds, then gets up where he fell.
 //
 // Everything is drawn on a 2px pixel grid. The canvas never takes pointer
 // events; a press is claimed only when it lands on a fighter.
@@ -370,7 +370,7 @@
     }
     g.hp -= amt; g.hurt = 500; g.hpShow = 2600;
     if (g.hp > 0) return false;
-    g.hp = 0; g.dead = 5000; g.dizzy = 6200; g.armor = 0;   // knocked out for 5 seconds, never gone
+    g.hp = 0; g.dead = 2000; g.dizzy = 2800; g.armor = 0;   // knocked out for 2 seconds, never gone
     bleed(g.X[NECK], g.Y[NECK], 12, 0, -1); bleed(g.X[HIP], g.Y[HIP], 10, 0, -1);
     dmgText(g.X[HEAD], g.Y[HEAD] - 16, 'K.O.', '#ffffff'); shake = Math.max(shake, 6); freeze = Math.max(freeze, 150); burst(g.X[NECK], g.Y[NECK], '255,255,255', true);
     g.weapon = null;

@@ -236,4 +236,4 @@ async function quote({ token, from, to, amount, max, fee, key }) {
   };
 }
 
-module.exports = { validateAddress, balances, heldTokens, history, feeOptions, quote, tokenInfo, _test: { compile, ataOf } };
+module.exports = { rpc, validateAddress, balances, heldTokens, history, feeOptions, quote, tokenInfo, _test: { compile, ataOf } };
