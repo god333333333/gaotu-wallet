@@ -313,6 +313,34 @@ async function enterApp(firstTime) {
   if (window.walletInit) walletInit();
   logEvent('ok', firstTime ? 'PIN created — app secured' : 'Unlocked', sys.host);
   if (firstTime) toast('PIN set. The app is now protected.');
+  if (firstTime && window.walletWelcome) setTimeout(() => window.walletWelcome(), 900);   // create, import or skip
+  checkForUpdate(false);
+  if (!updTimer) updTimer = setInterval(() => checkForUpdate(false), 6 * 3600 * 1000);
+}
+
+// ---------- Updates (GitHub releases) ----------
+let updState = null, updTimer = null;
+async function checkForUpdate(manual) {
+  if (!warden.update) return;
+  let r; try { r = await warden.update.check(); } catch (e) { r = { ok: false, error: e.message }; }
+  if (!r || !r.ok) { if (manual) toast((r && r.error) || 'Could not check for updates', 'bad'); return; }
+  updState = r;
+  if (r.available) showUpdateBar(); else if (manual) toast('You have the latest version');
+}
+function showUpdateBar() {
+  if ($('#updBar') || !updState) return;
+  const b = document.createElement('div');
+  b.id = 'updBar'; b.className = 'upd-bar';
+  b.innerHTML = `<span class="upd-dot"></span><span class="upd-txt">Version ${esc(updState.latest)} is available</span><button class="upd-go">Update</button><button class="upd-x" aria-label="Later">\u2715</button>`;
+  document.body.appendChild(b);
+  b.querySelector('.upd-x').onclick = () => b.remove();
+  b.querySelector('.upd-go').onclick = async () => {
+    const go = b.querySelector('.upd-go'); go.disabled = true;
+    b.querySelector('.upd-txt').textContent = 'Downloading the installer\u2026';
+    const r = await warden.update.install();
+    if (!r.ok) { toast(r.error || 'Update failed', 'bad'); go.disabled = false; b.querySelector('.upd-txt').textContent = `Version ${updState.latest} is available`; }
+    else b.querySelector('.upd-txt').textContent = 'Starting the installer\u2026';
+  };
 }
 
 
@@ -367,7 +395,7 @@ function vSettings() {
   ])}
 
   ${group('about', 'About', [
-    row('wallet', `Great Architect of the Universe ${esc(state.sys?.version || '')}`, `${esc(state.sys?.host || '')} · Windows ${esc(state.sys?.release || '')}`, ''),
+    row('wallet', `Great Architect of the Universe ${esc(state.sys?.version || '')}`, `${esc(state.sys?.host || '')} · Windows ${esc(state.sys?.release || '')}`, `<button class="btn set-btn" data-act="checkupd">${icon('refresh')}Check for updates</button>`),
   ])}
   </div>`;
 }
@@ -382,6 +410,7 @@ function bindView() {
     const a = b.dataset.act;
     if (a === 'locknow') { warden.auth.lock(); return; }
     if (a === 'changepin') { changePinFlow(); return; }
+    if (a === 'checkupd') { b.disabled = true; await checkForUpdate(true); b.disabled = false; return; }
   }));
 
   // Settings

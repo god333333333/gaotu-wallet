@@ -7,7 +7,7 @@
 **A private multi-chain crypto wallet for Windows.**
 PIN-locked, hidden from screen capture, your keys stay on your PC.
 
-<a href="../../releases/latest/download/GAOTU-Wallet-win-x64.zip"><img src="docs/download-button.svg" width="300" alt="Download for Windows"></a>
+<a href="../../releases/latest/download/GAOTU-Wallet-Setup.exe"><img src="docs/download-button.svg" width="300" alt="Download for Windows"></a>
 
 <sub><a href="../../releases/latest">All releases</a> · Windows 10/11, 64-bit</sub>
 
@@ -15,9 +15,13 @@ PIN-locked, hidden from screen capture, your keys stay on your PC.
 
 ## Install
 
-1. Click **Download for Windows** above.
-2. Unzip it anywhere, for example your Desktop.
-3. Open the **GAOTU Wallet** folder, run **Great Architect of the Universe.exe** and choose your PIN.
+1. Click **Download for Windows** above. You get `GAOTU-Wallet-Setup.exe`.
+2. Run it. It downloads the newest version, installs it for your Windows account (no administrator rights) and adds a desktop shortcut. If the wallet is already installed it finds it and updates it instead.
+3. Open the wallet, choose your PIN, then create a wallet, import one or skip.
+
+The installer is not code-signed, so Windows SmartScreen may ask you to confirm with **More info → Run anyway**.
+
+**Updates.** The wallet checks this repository's releases and shows an **Update** button when a new version is out; pressing it runs the same installer and keeps your wallets and settings. To remove the app use Windows' *Installed apps* list; your wallets and settings stay on the PC.
 
 ## Features
 
@@ -26,6 +30,8 @@ PIN-locked, hidden from screen capture, your keys stay on your PC.
 - **Send & receive** — fee options on send, QR codes on receive, multiple accounts and wallets
 - **Your keys, your coins** — seed phrases are encrypted with Windows' own data protection and never leave your PC
 - **PIN lock** — 4–8 digits, salted scrypt hash, growing lockout after wrong tries
+- **Works with your other wallets** — Solana addresses that Exodus, Ledger and Trust derive from the same seed are counted too, and SPL tokens you hold are added automatically
+- **Private by default** — seed phrases stay blurred until you hover them, and the window is hidden from screen capture whenever a PIN pad or seed phrase is on screen
 - **Stealth** — optional hide-from-screen-capture, hide-from-taskbar, always-on-top
 
 ## Privacy

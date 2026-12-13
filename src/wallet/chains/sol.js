@@ -98,6 +98,22 @@ async function balances(addr, tokens) {
   return out;
 }
 
+// Every SPL token (both token programs) this address holds: { mint: { amount, decimals } }
+async function heldTokens(addr) {
+  const out = {};
+  for (const programId of [TOKEN, TOKEN22]) {
+    const r = await rpc('getTokenAccountsByOwner', [addr, { programId }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+    for (const a of r.value) {
+      const i = a.account.data.parsed.info, amt = BigInt(i.tokenAmount.amount);
+      if (amt <= 0n || i.tokenAmount.decimals === 0) continue;   // empty accounts and NFTs
+      const cur = out[i.mint] || { amount: 0n, decimals: i.tokenAmount.decimals };
+      cur.amount += amt; out[i.mint] = cur;
+    }
+  }
+  for (const k of Object.keys(out)) out[k].amount = out[k].amount.toString();
+  return out;
+}
+
 async function tokenInfo(mint) {
   const info = await rpc('getAccountInfo', [mint, { encoding: 'jsonParsed' }]);
   const p = info?.value?.data?.parsed;
@@ -220,4 +236,4 @@ async function quote({ token, from, to, amount, max, fee, key }) {
   };
 }
 
-module.exports = { validateAddress, balances, history, feeOptions, quote, tokenInfo, _test: { compile, ataOf } };
+module.exports = { validateAddress, balances, heldTokens, history, feeOptions, quote, tokenInfo, _test: { compile, ataOf } };

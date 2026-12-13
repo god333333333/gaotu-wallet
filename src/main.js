@@ -46,6 +46,7 @@ function saveConfig() {
 // ---------------------------------------------------------------------------
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 let unlocked = false;
+let sensitive = false;   // the renderer reports a PIN pad or seed phrase on screen
 let failed = 0;
 let lockedUntil = 0;
 
@@ -76,14 +77,16 @@ function applyWindowSettings() {
   const s = config.settings;
   // WDA_EXCLUDEFROMCAPTURE on Win10 2004+: window shows as blank/absent in
   // screenshots, OBS, Discord/Teams screen share, Snipping Tool, etc.
-  win.setContentProtection(!!s.captureProtection);
+  // Always hidden from screenshots and recordings while the app is locked (PIN
+  // entry) or a PIN pad / seed phrase is on screen, whatever the setting says.
+  win.setContentProtection(!!s.captureProtection || !unlocked || sensitive);
   win.setSkipTaskbar(!!s.hideFromTaskbar);
   win.setAlwaysOnTop(!!s.alwaysOnTop);
 }
 
 function lock(reason) {
   if (!unlocked) return;
-  unlocked = false;
+  unlocked = false; applyWindowSettings();
   win?.webContents.send('app:locked', reason);
 }
 
@@ -139,7 +142,7 @@ ipcMain.handle('auth:setup', (_e, pin) => {
   if (config.pin) return { ok: false, error: 'PIN already set' };
   if (!validPinFormat(pin)) return { ok: false, error: 'PIN must be 4–8 digits' };
   setPin(pin);
-  unlocked = true;
+  unlocked = true; applyWindowSettings();
   return { ok: true };
 });
 
@@ -157,7 +160,7 @@ function attemptPin(pin) {
 
 ipcMain.handle('auth:unlock', (_e, pin) => {
   const r = attemptPin(pin);
-  if (r.ok) unlocked = true;
+  if (r.ok) { unlocked = true; applyWindowSettings(); }
   return r;
 });
 
@@ -199,6 +202,7 @@ ipcMain.handle('open:external', (_e, url) => {
   return { ok: true };
 });
 
+ipcMain.on('win:sensitive', (_e, on) => { const v = on === true; if (v !== sensitive) { sensitive = v; applyWindowSettings(); } });
 ipcMain.on('win:control', (_e, action) => {
   if (!win) return;
   if (action === 'min') win.minimize();
@@ -207,6 +211,43 @@ ipcMain.on('win:control', (_e, action) => {
 });
 
 wallet.register({ requireUnlocked, attemptPin });
+
+// ---------------------------------------------------------------------------
+// Updates: the latest GitHub release is compared with this version. Updating
+// downloads that release's installer and hands over to it; nothing installs
+// until the user presses Update.
+// ---------------------------------------------------------------------------
+const UPDATE_REPO = 'god333333333/gaotu-wallet';
+const SETUP_NAME = 'GAOTU-Wallet-Setup.exe';
+const isNewer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+let updateAsset = null;
+async function checkUpdate() {
+  const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, { headers: { 'User-Agent': 'gaotu-wallet', Accept: 'application/vnd.github+json' } });
+  if (!r.ok) throw new Error('GitHub answered ' + r.status);
+  const j = await r.json();
+  const latest = String(j.tag_name || '').replace(/^v/, '');
+  const a = (j.assets || []).find((x) => x.name === SETUP_NAME);
+  const ok = /^\d+\.\d+\.\d+$/.test(latest) && !!a && String(a.browser_download_url).startsWith(`https://github.com/${UPDATE_REPO}/releases/download/`);
+  updateAsset = ok ? { url: a.browser_download_url, size: a.size, digest: a.digest || null } : null;
+  return { ok: true, current: app.getVersion(), latest, available: ok && isNewer(latest, app.getVersion()), notes: String(j.body || '').slice(0, 600) };
+}
+async function installUpdate() {
+  if (!updateAsset) await checkUpdate();
+  if (!updateAsset) throw new Error('No installer in the latest release');
+  if (/electron(\.exe)?$/i.test(path.basename(process.execPath))) throw new Error('Updates only work in the installed app');
+  const r = await fetch(updateAsset.url, { headers: { 'User-Agent': 'gaotu-wallet' } });
+  if (!r.ok) throw new Error('Download failed (' + r.status + ')');
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length !== updateAsset.size) throw new Error('The download was incomplete. Try again.');
+  if (updateAsset.digest && updateAsset.digest.startsWith('sha256:') && crypto.createHash('sha256').update(buf).digest('hex') !== updateAsset.digest.slice(7)) throw new Error('The download did not match the published file.');
+  const file = path.join(app.getPath('temp'), SETUP_NAME);
+  fs.writeFileSync(file, buf);
+  require('child_process').spawn(file, ['--update', path.dirname(process.execPath)], { detached: true, stdio: 'ignore' }).unref();
+  setTimeout(() => app.quit(), 400);
+  return { ok: true };
+}
+ipcMain.handle('update:check', requireUnlocked(async () => { try { return await checkUpdate(); } catch (e) { return { ok: false, error: 'Could not check for updates: ' + e.message }; } }));
+ipcMain.handle('update:install', requireUnlocked(async () => { try { return await installUpdate(); } catch (e) { return { ok: false, error: e.message }; } }));
 
 let elevatedCache = null;
 function isElevated() {

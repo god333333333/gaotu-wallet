@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('warden', {
     set: (patch) => ipcRenderer.invoke('settings:set', patch),
   },
   sys: { info: () => ipcRenderer.invoke('sys:info') },
+  update: { check: () => ipcRenderer.invoke('update:check'), install: () => ipcRenderer.invoke('update:install') },
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   // Only these wallet calls exist; seeds/keys never come back except via
   // 'reveal', which the main process gates behind the PIN.
@@ -27,6 +28,7 @@ contextBridge.exposeInMainWorld('warden', {
   onWalletChanged: (cb) => ipcRenderer.on('wallet:changed', () => cb()),
   win: {
     control: (a) => ipcRenderer.send('win:control', a),
+    sensitive: (on) => ipcRenderer.send('win:sensitive', on === true),
     onMaximized: (cb) => ipcRenderer.on('win:maximized', (_e, v) => cb(v)),
   },
 });

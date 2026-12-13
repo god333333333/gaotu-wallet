@@ -7,6 +7,8 @@
 //   EVM  m/44'/60'/0'/0/i     ETH + BNB Smart Chain         MetaMask
 //   TRON m/44'/195'/0'/0/i                                  TronLink/Trust
 //   SOL  m/44'/501'/i'/0'     SLIP-10 ed25519               Phantom/Solflare
+//        m/44'/501'/i'/0/0    BIP32 key used as ed25519 seed  Exodus      (extra address, same seed)
+//        m/44'/501'/i'        SLIP-10 ed25519               Ledger/Trust (extra address, same seed)
 //   TON  m/44'/607'/i'        SLIP-10 ed25519, wallet v4R2  Trust Wallet
 const bip39 = require('@scure/bip39');
 const { wordlist } = require('@scure/bip39/wordlists/english');
@@ -62,6 +64,9 @@ function deriveAccount(mnemonic, index) {
   const solPriv = slip10Ed25519(seed, [44, 501, index, 0]);
   const tonPriv = slip10Ed25519(seed, [44, 607, index]);
   const solPub = ed25519.getPublicKey(solPriv);
+  // Other wallets put the same seed on other Solana addresses. They are watched and spendable too.
+  const solAltKeys = { exodus: root.derive(`m/44'/501'/${index}'/0/0`).privateKey, ledger: slip10Ed25519(seed, [44, 501, index]) };
+  const solAlt = Object.entries(solAltKeys).map(([kind, priv]) => ({ kind, address: base58.encode(ed25519.getPublicKey(priv)), priv }));
   const tonPub = ed25519.getPublicKey(tonPriv);
   const tonWallet = WalletContractV4.create({ workchain: 0, publicKey: Buffer.from(tonPub) });
 
@@ -70,6 +75,7 @@ function deriveAccount(mnemonic, index) {
     evm: computeAddress('0x' + hex(evmNode.privateKey)),
     tron: tronAddressFromPriv(trxNode.privateKey),
     sol: base58.encode(solPub),
+    solAlt: solAlt.map((a) => ({ kind: a.kind, address: a.address })),
     ton: tonWallet.address.toString({ bounceable: false, urlSafe: true }),
   };
   const keys = {
@@ -77,6 +83,7 @@ function deriveAccount(mnemonic, index) {
     evm: evmNode.privateKey,
     tron: trxNode.privateKey,
     sol: solPriv,
+    solAlt: Object.fromEntries(solAlt.map((a) => [a.address, a.priv])),
     ton: { secret: Buffer.concat([Buffer.from(tonPriv), Buffer.from(tonPub)]), wallet: tonWallet },
   };
   return { addresses, keys };

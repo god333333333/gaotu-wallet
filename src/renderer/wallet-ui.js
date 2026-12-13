@@ -1164,7 +1164,9 @@ function switchedAccount(st) {
 }
 
 function seedGrid(m) {
-  return `<div class="w-seed">${m.split(' ').map((w, i) => `<span><i>${i + 1}</i>${esc(w)}</span>`).join('')}</div>`;
+  // blurred until the pointer is over it, so a glance at the screen shows nothing
+  return `<div class="w-seed-wrap"><div class="w-seed">${m.split(' ').map((w, i) => `<span style="--i:${i}"><i>${i + 1}</i><b>${esc(w)}</b></span>`).join('')}</div>
+    <div class="w-seed-veil">${icon('eye')}<span>Hover to reveal</span></div></div>`;
 }
 // PIN pad popup, same dots + keypad as the lock screen (click or type).
 // onPin(pin, ctl) runs on confirm: return a string to show it as an error (dots
@@ -1282,7 +1284,7 @@ async function newWallet() {
   $('#wSaved').onclick = () => switchedAccount(r.state);
   m.querySelector('[data-close]').onclick = () => switchedAccount(r.state);
 }
-function importWallet() {
+function importWallet(replaceAuto) {
   modal(`<h3>Import seed phrase</h3>
     <p class="muted">Paste a 12 or 24 word seed phrase. It is encrypted on this PC and never sent anywhere.</p>
     <form id="wImpForm" class="w-form col">
@@ -1292,12 +1294,61 @@ function importWallet() {
     </form><p class="w-err" id="wErr"></p>`);
   $('#wImpForm').onsubmit = async (e) => {
     e.preventDefault();
-    const r = await W('import', { name: $('#wImpName').value.trim(), mnemonic: $('#wImpSeed').value });
+    const r = await W('import', { name: $('#wImpName').value.trim(), mnemonic: $('#wImpSeed').value, replaceAuto: replaceAuto === true });
     if (!r.ok) { $('#wErr').textContent = r.error; return; }
     toast('Wallet imported'); switchedAccount(r.state);
   };
 }
 
+// First run, right after the PIN is chosen: create, import or skip. A wallet
+// already exists by then (every install makes its own), so "create" and "skip"
+// keep it and "import" swaps it for the user's own.
+function walletWelcome() {
+  const opt = (act, ic, title, desc, i) => `<button class="w-wel-opt" data-wel="${act}" style="--i:${i}"><span class="w-wel-ic">${icon(ic)}</span>
+    <span class="w-wel-txt"><b>${title}</b><span>${desc}</span></span><span class="w-wel-go">${icon('chevron')}</span></button>`;
+  const m = modal(`<div class="w-wz-head"><div class="w-wz-kick">Welcome</div><h4>Set up your wallet</h4></div>
+    <p class="muted" style="margin-top:8px">Pick how you want to start. You can add more wallets later from the account menu.</p>
+    <div class="w-wel-list">
+      ${opt('create', 'plus', 'Create a new wallet', 'A fresh 12-word wallet made on this PC.', 0)}
+      ${opt('import', 'key', 'Import a wallet', 'Bring your own in with its seed phrase.', 1)}
+      ${opt('skip', 'bolt', 'Skip for now', 'Start right away and back it up later.', 2)}
+    </div>`, 'w-welcome');
+  const act = async (a) => {
+    if (a === 'import') { closeModal(); setTimeout(() => importWallet(true), 240); return; }
+    if (a === 'skip') { closeModal(); toast('Wallet ready. Back up its seed phrase from the account menu when you can.'); return; }
+    let id = null; try { const st = await W('state'); id = (st.state || st).active.wallet; } catch {}
+    m.innerHTML = `<button class="w-x" data-close>${icon('x')}</button><div class="w-wel-done"><span class="w-wel-tick">${icon('check')}</span>
+      <h4>Your wallet is ready</h4>
+      <p class="muted">It was created on this PC and is protected by your PIN. Its seed phrase is the only way to restore it, so write it down before you put money in.</p></div>
+      <div class="w-modal-foot w-wel-foot"><button class="btn" id="wWelLater">Later</button><button class="btn primary" id="wWelBack">Back up now</button></div>`;
+    m.querySelector('[data-close]').onclick = closeModal;
+    $('#wWelLater').onclick = () => { closeModal(); toast('You can back it up any time from the account menu.'); };
+    $('#wWelBack').onclick = () => { closeModal(); if (id) setTimeout(() => revealSeed(id), 240); };
+  };
+  m.querySelectorAll('[data-wel]').forEach((b) => (b.onclick = () => act(b.dataset.wel)));
+}
+window.walletWelcome = walletWelcome;
+
+// While a PIN pad, a seed phrase or the seed import box is on screen the window
+// is hidden from screenshots and screen recording, even with that setting off.
+(() => {
+  let last = null, queued = false;
+  const check = () => {
+    queued = false;
+    const on = !!document.querySelector('.w-seed, .w-pin, #wImpSeed');
+    if (on !== last) { last = on; try { warden.win.sensitive(on); } catch {} }
+  };
+  new MutationObserver(() => { if (!queued) { queued = true; requestAnimationFrame(check); } }).observe(document.documentElement, { childList: true, subtree: true });
+})();
+
+// The same seed's Solana addresses as other wallets derive them (Exodus, Ledger/Trust).
+function solExtra(ch) {
+  const info = walletState.info, names = { exodus: 'Exodus', ledger: 'Ledger / Trust' };
+  return (activeAcct()?.account?.addresses?.solAlt || []).map((x) => `<div class="w-addr-row">${coinIcon(info.tokens.find((t) => t.chain === 'sol' && !t.contract), 28)}
+      <div><b>Solana · ${esc(names[x.kind] || x.kind)} address</b><span class="mono">${esc(x.address)}</span></div>
+      <button class="w-icon-btn sm" data-open="${esc(ch.addrExplorer + x.address)}" title="View in block explorer">${icon('external')}</button>
+      <button class="w-icon-btn sm" data-copy="${esc(x.address)}" title="Copy">${icon('copy')}</button></div>`).join('');
+}
 function openAddresses() {
   const info = walletState.info;
   const seen = new Set();
@@ -1306,9 +1357,9 @@ function openAddresses() {
     return `<div class="w-addr-row">${coinIcon(info.tokens.find((t) => t.chain === c && !t.contract), 28)}
       <div><b>${esc(ch.name)}</b><span class="mono">${esc(a)}</span></div>
       <button class="w-icon-btn sm" data-open="${esc(ch.addrExplorer + a)}" title="View in block explorer">${icon('external')}</button>
-      <button class="w-icon-btn sm" data-copy="${esc(a)}" title="Copy">${icon('copy')}</button></div>`;
+      <button class="w-icon-btn sm" data-copy="${esc(a)}" title="Copy">${icon('copy')}</button></div>` + (c === 'sol' ? solExtra(ch) : '');
   }).join('');
-  const m = modal(`<h3>Your addresses</h3><p class="muted">Ethereum and BNB Smart Chain share one address. Send each coin only on its own network.</p><div class="w-addr-list">${rows}</div>`, 'wide');
+  const m = modal(`<h3>Your addresses</h3><p class="muted">Ethereum and BNB Smart Chain share one address. Send each coin only on its own network. Solana has extra addresses because other wallets place the same seed phrase on a different one; all of them count toward your balance.</p><div class="w-addr-list">${rows}</div>`, 'wide');
   m.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
   m.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => warden.openExternal(b.dataset.open)));
 }

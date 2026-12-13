@@ -197,7 +197,7 @@
   function spark(x, y, n, cols, sp, life) {
     for (let k = 0; k < n && fxp.length < 560; k++) { const a = Math.random() * 6.283, v = rnd(0.3, 1) * sp; fxp.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - sp * 0.2, age: 0, life: life * rnd(0.6, 1.2), col: pick(cols), s: Math.random() < 0.35 ? 2 : 1, g: 0.12 }); }
   }
-  function dmgText(x, y, t, col) { fxp.push({ text: typeof t === 'number' ? '-' + Math.max(1, Math.round(t)) : t, x, y, vx: rnd(-0.4, 0.4), vy: -1.3, g: 0, age: 0, life: 750, col: col || '#ff6b78' }); }
+  function dmgText(x, y, t, col) { return;   /* nothing floats above heads any more */ fxp.push({ text: typeof t === 'number' ? '-' + Math.max(1, Math.round(t)) : t, x, y, vx: rnd(-0.4, 0.4), vy: -1.3, g: 0, age: 0, life: 750, col: col || '#ff6b78' }); }
   function puff(x, y, n, sp, r) { for (let k = 0; k < n && fxp.length < 560; k++) { const a = Math.random() * 6.283, v = Math.random() * sp; fxp.push({ puff: true, x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 0.3, g: -0.012, age: 0, life: rnd(500, 1100), r: r * rnd(0.6, 1.3) }); } }
   function spill(x, y, col, n) { for (let k = 0; k < n && fxp.length < 560; k++) fxp.push({ x: x + rnd(-3, 3), y, vx: rnd(-1.6, 1.6), vy: -rnd(0.2, 2.2), age: 0, life: rnd(500, 950), col, s: Math.random() < 0.4 ? 2 : 1, g: 0.14 }); }
   const SIPS = {                                      // big and small shield bottles, and a cup that heals
@@ -713,8 +713,8 @@
       const ev = Math.random();
       if (ev < 0.22) { for (const g of guys) if (g.hp > 0) { g.aura = 6000; g.skCd = 0; g.nadeCd = 0; g.cool = 0; fxp.push({ ring: true, small: true, col: g.rgb, x: g.X[NECK], y: g.Y[NECK], age: 0, life: 420, R: 70 }); burst(g.X[NECK], g.Y[NECK], g.rgb, true); } shake = Math.max(shake, 5); } // frenzy
       else if (false) { for (const g of guys) if (g.hp > 0 && g.mode === 'alive' && g.plat) { const e = foe(g); buildStairs(g, e.X[HIP] >= g.bx ? 1 : -1); const m = pickMat(); buildWall(g, e.X[HIP] >= g.bx ? -1 : 1, m, 200); buildRoof(g, m, 300); } }                // build battle
-      else if (ev < 0.75) { { const ps = platforms(); for (let k = 0; k < 5; k++) { const q = pick(ps), x = clamp(rnd(q.l, q.r), 20, W - 20), y = q.t - 6; nades.push({ x, y, vx: rnd(-1.5, 1.5), vy: -rnd(1, 3), fuse: 1500 + k * 260, rot: 0, own: null }); fxp.push({ ring: true, small: true, x, y, age: 0, life: 220, R: 18 }); } } for (const g of guys) if (g.hp > 0) say(g, pick(['bombs!', 'uh oh', 'oh no']), 1100); }
-      else for (const g of guys) if (g.hp > 0) giveWeapon(g, true);   // everyone's weapon is swapped for a new one
+      else if (false) { { const ps = platforms();   /* bomb rain removed */ for (let k = 0; k < 5; k++) { const q = pick(ps), x = clamp(rnd(q.l, q.r), 20, W - 20), y = q.t - 6; nades.push({ x, y, vx: rnd(-1.5, 1.5), vy: -rnd(1, 3), fuse: 1500 + k * 260, rot: 0, own: null }); fxp.push({ ring: true, small: true, x, y, age: 0, life: 220, R: 18 }); } } for (const g of guys) if (g.hp > 0) say(g, pick(['bombs!', 'uh oh', 'oh no']), 1100); }
+      else if (ev < 0.6) for (const g of guys) if (g.hp > 0) giveWeapon(g, true);   // everyone's weapon is swapped for a new one
     }
     for (let i = stuck.length - 1; i >= 0; i--) if ((stuck[i].life -= dt) <= 0) stuck.splice(i, 1);
     for (let i = picks.length - 1; i >= 0; i--) {
@@ -1295,8 +1295,8 @@
     else if (atk) { pbox(mx0, hr + 2, 3, 1); ctx.fillStyle = '#fff'; pbox(mx0 + 1, hr + 2, 1, 1); }                                // gritted teeth
     else if (glad) { pbox(mx0 - 1, hr + 2, 5, 1); pbox(mx0, hr + 3, 3, 1); }
     else pbox(mx0, hr + 2, 3, 1);
-    if (g.dizzy > 0 && !rag) { ctx.fillStyle = '#ffd65a'; for (let k = 0; k < 3; k++) { const a = now * 0.008 + k * 2.09; pbox(cell(hx + Math.cos(a) * 12), cell(hy - 13 + Math.sin(a) * 3), 1, 1); } }
-    if (g.hp <= 0) { ctx.font = '800 10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; for (let k = 0; k < 3; k++) { const u = (now * 0.0007 + k / 3) % 1; ctx.fillStyle = `rgba(255,214,90,${0.9 * (1 - u)})`; ctx.fillText('z', Math.round((hx + 8 + u * 12 + k * 2) / C) * C, Math.round((hy - 8 - u * 20) / C) * C); } }
+    if (false && g.dizzy > 0 && !rag) { ctx.fillStyle = '#ffd65a'; for (let k = 0; k < 3; k++) { const a = now * 0.008 + k * 2.09; pbox(cell(hx + Math.cos(a) * 12), cell(hy - 13 + Math.sin(a) * 3), 1, 1); } }
+    if (false && g.hp <= 0) { ctx.font = '800 10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; for (let k = 0; k < 3; k++) { const u = (now * 0.0007 + k / 3) % 1; ctx.fillStyle = `rgba(255,214,90,${0.9 * (1 - u)})`; ctx.fillText('z', Math.round((hx + 8 + u * 12 + k * 2) / C) * C, Math.round((hy - 8 - u * 20) / C) * C); } }
     if (g.shield > 0) { const cxp = (X[NECK] + X[HIP]) / 2, cyp = (Y[HEAD] + Y[HIP]) / 2 + 6, al = Math.min(1, g.shield / 500); for (let k = 0; k < 28; k++) { const a = k * 0.2244 + now * 0.003; ctx.fillStyle = `rgba(${k % 2 ? '120,170,255' : '220,235,255'},${al})`; pbox(cell(cxp + Math.cos(a) * 26), cell(cyp + Math.sin(a) * 36), k % 4 ? 1 : 2, 1); } }
     if (g.skShow > 0 && g.skill && g.hp > 0) sprite(SK_ICON[g.skill], hx, hy - 24 - (1 - Math.min(1, g.skShow / 300)) * 6, false);
     if (false) {                   // health, only after he has been hit

@@ -58,7 +58,7 @@ function addWallet(name, mnemonic) {
 }
 function ensureWallet() {
   load();
-  if (!store.wallets.length) addWallet('Main wallet', keys.newMnemonic()); // random for every install
+  if (!store.wallets.length) { addWallet('Main wallet', keys.newMnemonic()).auto = true; save(); } // random for every install
   if (!store.active || !store.wallets.find((w) => w.id === store.active.wallet)) store.active = { wallet: store.wallets[0].id, account: 0 };
 }
 
@@ -141,6 +141,60 @@ function publicState() {
   };
 }
 
+// ---- Solana: one seed, several addresses ------------------------------------
+// Exodus and Ledger/Trust derive a different Solana address from the same seed
+// than Phantom does. All of them are checked; balances are shown added
+// together, and a send comes from whichever address holds the most.
+const solParts = new Map();             // "walletId:index" -> { address: { tokenId: raw } }
+const solEmpty = new Map();             // address -> time it was last seen with nothing on it
+const solAddrs = (addresses) => [addresses.sol, ...(addresses.solAlt || []).map((a) => a.address)];
+async function solBalances(addresses, list) {
+  const parts = {}, total = {};
+  let firstErr = null, ok = 0;
+  await Promise.all(solAddrs(addresses).map(async (a, i) => {
+    if (i > 0 && Date.now() - (solEmpty.get(a) || 0) < 10 * 60_000) return;   // an unused extra address is rechecked every 10 minutes
+    try {
+      const r = await chains.sol.balances(a, list);
+      parts[a] = r; ok++;
+      if (i > 0) { if (Object.values(r).every((v) => v === '0')) solEmpty.set(a, Date.now()); else solEmpty.delete(a); }
+    } catch (e) { firstErr ||= e; }
+  }));
+  if (!parts[addresses.sol] && !ok) throw firstErr || new Error('Solana balance unavailable');
+  for (const r of Object.values(parts)) for (const [k, v] of Object.entries(r)) total[k] = (BigInt(total[k] || 0) + BigInt(v)).toString();
+  solParts.set(store.active.wallet + ':' + store.active.account, parts);
+  return total;
+}
+// The address to spend a Solana token from: the one holding the most of it.
+function solSource(addresses, tokenId) {
+  const parts = solParts.get(store.active.wallet + ':' + store.active.account) || {};
+  let best = addresses.sol, bal = BigInt(parts[addresses.sol]?.[tokenId] || 0);
+  for (const a of solAddrs(addresses).slice(1)) { const b = BigInt(parts[a]?.[tokenId] || 0); if (b > bal) { best = a; bal = b; } }
+  return best;
+}
+// Tokens found on any of the addresses are added to the list by themselves,
+// but only ones CoinGecko knows, which keeps airdropped junk out.
+let solScanAt = 0;
+async function discoverSolTokens(addresses) {
+  if (Date.now() - solScanAt < 5 * 60_000) return false;
+  solScanAt = Date.now();
+  const known = new Set(allTokens().filter((t) => t.chain === 'sol' && t.contract).map((t) => t.contract));
+  const skip = new Set(store.solSkip || []);
+  const found = new Map();
+  for (const a of solAddrs(addresses)) { try { for (const [mint, v] of Object.entries(await chains.sol.heldTokens(a))) if (!known.has(mint) && !skip.has(mint)) found.set(mint, v); } catch {} }
+  let added = false;
+  for (const [mint, v] of [...found].slice(0, 8)) {
+    try {
+      const c = await net.getJson(`https://api.coingecko.com/api/v3/coins/solana/contract/${encodeURIComponent(mint)}`);
+      if (!c || !c.id || !c.symbol) throw new Error('unknown');
+      store.customTokens.push({ id: `sol:${mint}`, chain: 'sol', contract: mint, symbol: String(c.symbol).toUpperCase().slice(0, 12), name: String(c.name || 'SPL token').slice(0, 40), decimals: v.decimals, cg: c.id, custom: true, auto: true });
+      added = true;
+    } catch (e) { if (/404|not found|unknown/i.test(e.message)) (store.solSkip ||= []).push(mint); }   // not listed: remember, don't ask again
+  }
+  if (added || found.size) save();
+  if (added) priceCache.at = 0;
+  return added;
+}
+
 // ---- reads -----------------------------------------------------------------
 async function getBalances() {
   ensureActiveXmrBg();
@@ -151,7 +205,7 @@ async function getBalances() {
     const list = toks.filter((t) => t.chain === chain);
     const a = addrFor(addresses, chain);
     try {
-      const r = chain === 'eth' || chain === 'bsc' ? await chains.evm.balances(chain, a, list) : await chains[chain].balances(a, list);
+      const r = chain === 'eth' || chain === 'bsc' ? await chains.evm.balances(chain, a, list) : chain === 'sol' ? await solBalances(addresses, list) : await chains[chain].balances(a, list);
       Object.assign(out, r);
     } catch (e) { errors[chain] = e.message; }
   }));
@@ -159,6 +213,7 @@ async function getBalances() {
   const xc = xmrBalCache.get(store.active.wallet + ':' + store.active.account);
   out['xmr'] = xc ? xc.balance : '0';
   refreshXmrBalance().catch(() => {});
+  discoverSolTokens(addresses).then((added) => { if (added) pushChanged(); }).catch(() => {});
   return { balances: out, errors, at: Date.now() };
 }
 
@@ -198,6 +253,10 @@ async function getHistory() {
     try {
       const r = chain === 'eth' || chain === 'bsc' ? await chains.evm.history(chain, a, list) : await chains[chain].history(a, list);
       items.push(...r);
+      if (chain === 'sol') {                       // extra Solana addresses that hold something
+        const parts = solParts.get(store.active.wallet + ':' + store.active.account) || {};
+        for (const x of solAddrs(addresses).slice(1)) if (parts[x] && Object.values(parts[x]).some((v) => v !== '0')) { try { items.push(...await chains.sol.history(x, list)); } catch {} }
+      }
     } catch (e) { errors[chain] = e.message; }
   }));
   // Monero has no address-based history API (privacy); outgoing sends are in localHistory.
@@ -268,7 +327,7 @@ async function quote({ tokenId, to, amount, max, fee }) {
   if (!t) throw new Error('Unknown token');
   if (t.chain === 'xmr') await ensureActiveXmr();
   const { wallet, addresses } = activeAccount();
-  const from = addrFor(addresses, t.chain);
+  const from = t.chain === 'sol' ? solSource(addresses, t.id) : addrFor(addresses, t.chain);
   to = String(to || '').trim();
   if (to === from) throw new Error('That is this account\'s own address');
   let raw = 0n;
@@ -299,6 +358,7 @@ async function quote({ tokenId, to, amount, max, fee }) {
   let q;
   if (t.chain === 'eth' || t.chain === 'bsc') q = await chains.evm.quote({ ...base, chain: t.chain, key: k.evm });
   else if (t.chain === 'ton') q = await chains.ton.quote({ ...base, keyTon: k.ton });
+  else if (t.chain === 'sol') q = await chains.sol.quote({ ...base, key: from === addresses.sol ? k.sol : k.solAlt[from] });
   else q = await chains[t.chain].quote({ ...base, key: k[t.chain === 'tron' ? 'tron' : t.chain] });
 
   const id = crypto.randomUUID();
@@ -373,10 +433,18 @@ function register({ requireUnlocked, attemptPin }) {
     addWallet(String(name || `Wallet ${store.wallets.length + 1}`).slice(0, 32), m);
     return { mnemonic: m, state: publicState() };
   });
-  h('wallet:import', ({ name, mnemonic }) => {
+  h('wallet:import', ({ name, mnemonic, replaceAuto }) => {
     ensureWallet();
     if (!keys.validMnemonic(mnemonic)) throw new Error('That seed phrase is not valid (check the words and their order)');
-    addWallet(String(name || 'Imported wallet').slice(0, 32), keys.normalizeMnemonic(mnemonic));
+    // First-run import: the wallet this install made for itself minutes ago is
+    // swapped for the user's own. Only ever that one untouched, just-made wallet.
+    const auto = replaceAuto === true && store.wallets.length === 1 ? store.wallets[0] : null;
+    const w = addWallet(String(name || (auto ? 'Main wallet' : 'Imported wallet')).slice(0, 32), keys.normalizeMnemonic(mnemonic));
+    if (auto && auto.auto === true && auto.accounts.length === 1 && Date.now() - auto.createdAt < 30 * 60_000 && !Object.keys(store.localHistory).some((k) => k.startsWith(auto.id + ':'))) {
+      store.wallets = store.wallets.filter((x) => x.id !== auto.id);
+      store.active = { wallet: w.id, account: 0 };
+      save();
+    }
     return { state: publicState() };
   });
   h('wallet:addAccount', ({ walletId }) => {
