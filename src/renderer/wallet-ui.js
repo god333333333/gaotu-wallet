@@ -988,7 +988,7 @@ function paintDetail(root) {
         <div class="w-actions small">
           ${actionBtn('send', 'send', 'Send', true)}
           ${actionBtn('receive', 'receive', 'Receive')}
-          ${['eth', 'bsc', 'sol', 'btc'].includes(t.chain) ? actionBtn('swap', 'swap2', 'Swap') : ''}
+          ${SW_FROM.includes(t.chain) ? actionBtn('swap', 'swap2', 'Swap') : ''}
           ${actionBtn('copy', 'copy', 'Copy address')}
           ${actionBtn('explorer', 'external', 'Explorer')}
         </div>
@@ -1761,7 +1761,7 @@ function showSent(rv, r) {
 // ---------- swap ----------
 // Other services find the route (see src/wallet/swap.js); this is the screen.
 const SW_CHAINS = { eth: 'Ethereum', bsc: 'BNB Chain', sol: 'Solana', btc: 'Bitcoin', tron: 'TRON' };
-const SW_FROM = ['eth', 'bsc', 'sol', 'btc'];
+const SW_FROM = ['eth', 'bsc', 'sol', 'btc', 'tron'];
 const SW_NATIVE = { eth: '0x0000000000000000000000000000000000000000', bsc: '0x0000000000000000000000000000000000000000', sol: '11111111111111111111111111111111', btc: 'bitcoin', tron: 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb' };
 let sw = null;
 
@@ -2060,7 +2060,7 @@ async function swSupport() {
   paint();
 }
 // where the optional wallet fee of a swap goes (the same public addresses as in wallet/swap.js); used to label it in Activity
-const WALLET_FEE_TO = new Set(['0x73a0F6EB2b7670f81254204364102da2eB26F674', 'BYVZQ3saWcxxnNHZTz2R9LEc3Y9Qhw3p3z8P3Jbqp2Su', 'bc1qq95ew8ep4xrkzm40l2e6n3mr35f9mz6fjrvrrg'].map((a) => a.toLowerCase()));
+const WALLET_FEE_TO = new Set(['0x73a0F6EB2b7670f81254204364102da2eB26F674', 'BYVZQ3saWcxxnNHZTz2R9LEc3Y9Qhw3p3z8P3Jbqp2Su', 'bc1qq95ew8ep4xrkzm40l2e6n3mr35f9mz6fjrvrrg', 'TTph4f9MF4TVYPgSBhWfWfj3UKsfbmbgYk'].map((a) => a.toLowerCase()));
 // 9x8 pixel heart: a dark rim, the body, one light pixel
 function pixelHeart() {
   const rim = ['.XXX.XXX.', 'XXXXXXXXX', 'XXXXXXXXX', 'XXXXXXXXX', '.XXXXXXX.', '..XXXXX..', '...XXX...', '....X....'];

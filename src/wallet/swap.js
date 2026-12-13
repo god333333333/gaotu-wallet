@@ -9,7 +9,7 @@
 //   Jupiter  Solana's own aggregator, asked directly as well; the better of the
 //            two prices wins for Solana-to-Solana swaps.
 //
-// From: Ethereum, BNB Smart Chain, Solana, Bitcoin.  To: those and TRON.
+// From and to: Ethereum, BNB Smart Chain, Solana, Bitcoin, TRON.
 const { Wallet, Interface, getAddress, parseUnits, formatUnits } = require('ethers');
 const { ed25519 } = require('@noble/curves/ed25519');
 const { secp256k1 } = require('@noble/curves/secp256k1');
@@ -19,6 +19,7 @@ const net = require('./net');
 const { CHAINS } = require('./tokens');
 const evm = require('./chains/evm');
 const sol = require('./chains/sol');
+const tron = require('./chains/tron');
 
 const LIFI = 'https://li.quest/v1';
 const JUP = 'https://lite-api.jup.ag/swap/v1';
@@ -26,7 +27,8 @@ const LCHAIN = { eth: 1, bsc: 56, sol: 1151111081099710, btc: 20000000000001, tr
 const CHAIN_OF = Object.fromEntries(Object.entries(LCHAIN).map(([k, v]) => [String(v), k]));
 const NATIVE = { eth: '0x0000000000000000000000000000000000000000', bsc: '0x0000000000000000000000000000000000000000', sol: '11111111111111111111111111111111', btc: 'bitcoin', tron: 'T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb' };
 const WSOL = 'So11111111111111111111111111111111111111112';
-const FROM_CHAINS = ['eth', 'bsc', 'sol', 'btc'];
+const FROM_CHAINS = ['eth', 'bsc', 'sol', 'btc', 'tron'];
+const TRON_DIAMOND = 'TU3ymitEKCWQFtASkEeHaPb8NfZcJtCHLt';   // LI.FI's router on TRON (the diamondAddress its /chains API reports)
 const TO_CHAINS = ['eth', 'bsc', 'sol', 'btc', 'tron'];
 // LI.FI's router contract, the same address on Ethereum and BNB Smart Chain.
 // Swap transactions and token approvals are only ever sent to this address.
@@ -172,7 +174,7 @@ const SUPPORT = {
   to: {
     eth: '0x73a0F6EB2b7670f81254204364102da2eB26F674', bsc: '0x73a0F6EB2b7670f81254204364102da2eB26F674',
     sol: 'BYVZQ3saWcxxnNHZTz2R9LEc3Y9Qhw3p3z8P3Jbqp2Su', btc: 'bc1qq95ew8ep4xrkzm40l2e6n3mr35f9mz6fjrvrrg',
-    // not used yet (swaps cannot start on these networks)
+    // ton is not used yet (swaps cannot start there)
     ton: 'UQBwirXbpaZeslq-Lhi4OBsoglNMKABtSQu_VTxP8UZ8D3Ia', tron: 'TTph4f9MF4TVYPgSBhWfWfj3UKsfbmbgYk',
   },
 };
@@ -234,7 +236,7 @@ function create(ctx) {
         fromAmount: formatUnits(raw, from.decimals), toAmount: formatUnits(best.toAmount, known.decimals), toMin: formatUnits(best.toMin, known.decimals),
         rate: inp > 0 ? out / inp : 0, fromUsd: best.fromUsd, toUsd: best.toUsd, gasUsd: best.gasUsd, feeUsd: best.feeUsd, seconds: best.seconds,
         impact: best.fromUsd > 0 && best.toUsd > 0 ? (best.toUsd - best.fromUsd) / best.fromUsd : null,
-        needsApproval: !!(best.approval && !isNative(from.chain, from.address) && (from.chain === 'eth' || from.chain === 'bsc')),
+        needsApproval: !!(best.approval && !isNative(from.chain, from.address) && (from.chain === 'eth' || from.chain === 'bsc' || from.chain === 'tron')),
         crossChain: from.chain !== known.chain, fromAddress, toAddress, slippage,
         from: { symbol: from.symbol, chain: from.chain }, to: { symbol: known.symbol, chain: known.chain, name: known.name },
       };
@@ -312,6 +314,62 @@ function create(ctx) {
     return sol.rpc('sendTransaction', [signed, { encoding: 'base64', skipPreflight: true, maxRetries: 5 }]);
   }
 
+  // TRON: the service sends a whole unsigned transaction. Only its contract call is taken from it,
+  // and only if it is one call to LI.FI's router, made by this wallet, moving no more than the
+  // amount entered. The transaction around it is rebuilt here. Tokens are approved for exactly
+  // this swap's amount first.
+  async function sendTron(q, key, note) {
+    const me = q.fromAddress, tx = q.best.tx, T = 1_000_000n, token = isNative('tron', q.from.address) ? null : q.from.address;
+    const bad = (m) => new Error(`The swap service returned ${m}. Nothing was sent.`);
+    let p, feeLimit;
+    try {
+      const raw = tron.readPb(Buffer.from(String(tx.data || '').replace(/^0x/, ''), 'hex'));
+      const contracts = raw.filter((f) => f[0] === 11);
+      if (contracts.length !== 1) throw 0;
+      const c = tron.readPb(contracts[0][1]);
+      const any = tron.readPb(c.find((f) => f[0] === 2)[1]);
+      if (c.find((f) => f[0] === 1)[1] !== 31n || any.find((f) => f[0] === 1)[1].toString() !== 'type.googleapis.com/protocol.TriggerSmartContract') throw 0;
+      p = tron.readPb(any.find((f) => f[0] === 2)[1]);
+      feeLimit = raw.find((f) => f[0] === 18)?.[1] || 0n;
+    } catch { throw bad('a transaction this wallet cannot read'); }
+    const get = (n) => p.find((f) => f[0] === n)?.[1];
+    if (p.some((f) => ![1, 2, 3, 4].includes(f[0])) || !Buffer.isBuffer(get(1)) || !Buffer.isBuffer(get(2)) || !Buffer.isBuffer(get(4))) throw bad('an unexpected kind of transaction');
+    if (!get(1).equals(Buffer.from(tron.addrBytes(me)))) throw bad('a transaction for another account');
+    if (!get(2).equals(Buffer.from(tron.addrBytes(TRON_DIAMOND)))) throw bad('an unexpected contract');
+    const callValue = typeof get(3) === 'bigint' ? get(3) : 0n, data = get(4).toString('hex');
+    if (token ? callValue > 100n * T : (callValue < q.raw || callValue > q.raw + 100n * T)) throw bad('an unexpected amount');
+    if (feeLimit <= 0n || feeLimit > 600n * T) throw bad('an unreasonable network fee limit');
+
+    const need = (sun) => `about ${(Number(sun) / 1e6).toFixed(1)} TRX`;
+    if (token) {
+      const call = async (data) => { const r = await tron.simulate({ from: me, contract: token, data }); if (!r.ok || !r.out) throw new Error('Could not read the token contract. Try again.'); return BigInt('0x' + r.out.slice(0, 64)); };
+      if (await call('70a08231' + tron.word(me)) < q.raw) throw new Error(`Not enough ${q.from.symbol}`);
+      if (q.best.approval !== TRON_DIAMOND) throw new Error('The swap service asked to approve an unexpected contract. Nothing was sent.');
+      const allowance = await call('dd62ed3e' + tron.word(me) + tron.word(TRON_DIAMOND));
+      if (allowance < q.raw) {
+        note('approve');
+        const approve = async (amt) => {
+          const d = '095ea7b3' + tron.word(TRON_DIAMOND) + tron.word(amt);
+          const sim = await tron.simulate({ from: me, contract: token, data: d });
+          if (!sim.ok) throw new Error('The approval would fail right now. Try again.');
+          const have = await tron.resources(me), cost = await tron.callCost(sim.energy, 350, have);
+          if (cost > have.trx) throw new Error(`Not enough TRX for the approval's network fee (${need(cost)})`);
+          await tron.mined(await tron.sendTrigger({ param: tron.triggerParam(me, token, d, 0n), feeLimit: cost + cost / 2n + 5n * T, key }), 'The approval');
+        };
+        if (allowance > 0n) await approve(0n);          // USDT wants the old allowance cleared first
+        await approve(q.raw);                            // exactly this swap's amount, never unlimited
+      }
+    }
+    note('send');
+    const sim = await tron.simulate({ from: me, contract: TRON_DIAMOND, data, callValue });
+    if (!sim.ok) throw new Error('The swap would fail right now' + (sim.message ? ` (${sim.message})` : '') + '. Try again.');
+    const have = await tron.resources(me), cost = await tron.callCost(sim.energy, data.length / 2 + 300, have);
+    if (callValue + cost > have.trx) throw new Error(`Not enough TRX for the swap plus the network fee (${need(cost)})`);
+    if (cost > feeLimit) feeLimit = cost + cost / 5n;
+    if (feeLimit > 600n * T) throw new Error(`The network fee for this swap is unusually high (${need(cost)}). Nothing was sent.`);
+    return tron.sendTrigger({ param: tron.triggerParam(me, TRON_DIAMOND, data, callValue), feeLimit, key });
+  }
+
   // Bitcoin: the service sends a half-built transaction (PSBT). Every coin it
   // spends must be ours, and what leaves us must not exceed amount + a sane fee.
   async function sendBtc(q, key, note) {
@@ -349,6 +407,7 @@ function create(ctx) {
       if (q.from.chain === 'eth' || q.from.chain === 'bsc') hash = await sendEvm(q, k.evm, note);
       else if (q.from.chain === 'sol') hash = await sendSol(q, q.fromAddress === ctx.activeAccount().addresses.sol ? k.sol : k.solAlt[q.fromAddress], note);
       else if (q.from.chain === 'btc') hash = await sendBtc(q, k.btc, note);
+      else if (q.from.chain === 'tron') hash = await sendTron(q, k.tron, note);
       else throw new Error('This coin cannot be swapped from yet');
     } finally { setTimeout(() => progress.delete(quoteId), 60_000); }
     const toId = ctx.addCustomToken(q.to);                 // so the new coin shows in the list

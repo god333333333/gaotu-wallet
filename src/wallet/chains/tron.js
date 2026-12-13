@@ -161,4 +161,62 @@ async function quote({ token, from, to, amount, max, fee, key }) {
   };
 }
 
-module.exports = { validateAddress, balances, history, feeOptions, quote, tokenInfo, _test: { rawTx, cat, fBytes, fVarint, addrBytes } };
+// ---- contract calls somebody else built (swaps) ---------------------------------
+// minimal protobuf reader: [[field, BigInt | Buffer], ...]
+function readPb(b) {
+  const out = []; let o = 0;
+  const vi = () => { let v = 0n, s = 0n; for (;;) { if (o >= b.length) throw new Error('bad transaction'); const x = b[o++]; v |= BigInt(x & 0x7f) << s; if (!(x & 0x80)) return v; s += 7n; if (s > 70n) throw new Error('bad transaction'); } };
+  while (o < b.length) {
+    const k = vi(), f = Number(k >> 3n), w = Number(k & 7n);
+    if (w === 0) out.push([f, vi()]);
+    else if (w === 2) { const n = Number(vi()); if (o + n > b.length) throw new Error('bad transaction'); out.push([f, Buffer.from(b.subarray(o, o + n))]); o += n; }
+    else throw new Error('bad transaction');
+  }
+  return out;
+}
+const word = (v) => (typeof v === 'bigint' ? v.toString(16) : hex(addrBytes(v).slice(1))).padStart(64, '0');
+// read-only call / dry run of a contract call
+async function simulate({ from, contract, data, callValue }) {
+  const r = await net.postJson(`${API}/wallet/triggerconstantcontract`, { owner_address: from, contract_address: contract, data, call_value: Number(callValue || 0), visible: true });
+  // a call that would revert still answers result:true; it shows as a message and a non-SUCCESS ret
+  const ok = !!r?.result?.result && !r.result.message && !(r.transaction?.ret || []).some((x) => x.ret && x.ret !== 'SUCCESS');
+  return { ok, energy: BigInt(r?.energy_used || 0), out: r?.constant_result?.[0] || '', message: r?.result?.message ? Buffer.from(r.result.message, 'hex').toString().slice(0, 120) : '' };
+}
+async function resources(from) {
+  const acct = (await net.getJson(`${API}/v1/accounts/${from}`)).data?.[0];
+  const res = await net.postJson(`${API}/wallet/getaccountresource`, { address: from, visible: true });
+  return {
+    trx: BigInt(acct?.balance || 0),
+    energy: BigInt(Math.max(0, (res.EnergyLimit || 0) - (res.EnergyUsed || 0))),
+    bandwidth: BigInt(Math.max(0, (res.freeNetLimit || 0) - (res.freeNetUsed || 0) + (res.NetLimit || 0) - (res.NetUsed || 0))),
+  };
+}
+// what a call would burn in TRX (sun), given what the account already has staked/free
+async function callCost(energy, bytes, have) {
+  return (energy > have.energy ? (energy - have.energy) * (await energyPrice()) : 0n) + (have.bandwidth >= BigInt(bytes) ? 0n : BigInt(bytes) * 1000n);
+}
+// sign and broadcast one TriggerSmartContract; `param` is the encoded contract message
+async function sendTrigger({ param, feeLimit, key }) {
+  const blk = await net.postJson(`${API}/wallet/getnowblock`, {});
+  const numBytes = Buffer.alloc(8); numBytes.writeBigUInt64BE(BigInt(blk.block_header.raw_data.number));
+  const now = Date.now();
+  const raw = rawTx({ refBlockBytes: numBytes.subarray(6, 8), refBlockHash: Buffer.from(blk.blockID, 'hex').subarray(8, 16), expiration: now + 60_000, timestamp: now,
+    contractType: 31, typeUrl: 'type.googleapis.com/protocol.TriggerSmartContract', param, feeLimit });
+  const txid = sha256(raw);
+  const sg = secp256k1.sign(txid, key);
+  const r = await net.postJson(`${API}/wallet/broadcasthex`, { transaction: cat(fBytes(1, raw), fBytes(2, cat(sg.toCompactRawBytes(), Uint8Array.of(sg.recovery + 27)))).toString('hex') });
+  if (!r.result) throw new Error('TRON network rejected the transaction: ' + (r.message ? Buffer.from(r.message, 'hex').toString() : r.code || 'unknown'));
+  return hex(txid);
+}
+const triggerParam = (from, contract, data, callValue) => cat(fBytes(1, addrBytes(from)), fBytes(2, addrBytes(contract)), callValue ? fVarint(3, callValue) : Buffer.alloc(0), fBytes(4, Buffer.from(data, 'hex')));
+// waits until the transaction is in a block; throws if it failed there
+async function mined(txid, what) {
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const r = await net.postJson(`${API}/wallet/gettransactioninfobyid`, { value: txid }).catch(() => null);
+    if (r && r.id) { if (r.result === 'FAILED' || (r.receipt?.result && r.receipt.result !== 'SUCCESS')) throw new Error(`${what} failed on-chain (${r.receipt?.result || 'failed'}). Nothing was swapped.`); return; }
+  }
+  throw new Error(`${what} is taking too long. Try the swap again in a minute.`);
+}
+
+module.exports = { validateAddress, balances, history, feeOptions, quote, tokenInfo, addrBytes, readPb, word, simulate, resources, callCost, sendTrigger, triggerParam, mined, _test: { rawTx, cat, fBytes, fVarint, addrBytes } };
