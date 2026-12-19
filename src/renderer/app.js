@@ -426,6 +426,8 @@ function vSettings() {
     row('bolt', 'Receiving money', 'Bills fly out and drop into your balance when money arrives.', tog('animReceive')),
     row('bolt', 'Sending money', 'Bills fly out of your balance and burn up after you send.', tog('animSend')),
     row('bolt', 'Stickmen', 'Two pixel fighters who battle across the screen with guns and grenades. Tap one to make him jump, drag to throw him.', tog('animStickman')),
+    row('bolt', 'Stickmen mood', 'Fight only, fight with a smoke break now and then, or no fighting at all: they just chill and smoke.',
+      `<select class="input" id="stickMode">${[['fight', 'Fight only'], ['both', 'Smoke and fight'], ['chill', 'Always chill and smoke']].map(([v, l]) => `<option value="${v}" ${window.stickman && window.stickman.mode() === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`),
     row('bolt', 'Counting numbers', 'Balances roll up and down to their new value instead of jumping.', tog('animNumbers')),
   ])}
 
@@ -481,6 +483,8 @@ function bindView() {
     const r = await warden.settings.set({ autoLockMinutes: Number(al.value) });
     if (r.ok) { state.settings = r.settings; toast('Auto-lock updated'); }
   });
+  const sm = $('#stickMode');
+  if (sm) sm.addEventListener('change', () => { if (window.stickman) window.stickman.mode(sm.value); });
 }
 
 // ===========================================================================

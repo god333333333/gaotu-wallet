@@ -1,6 +1,6 @@
 {
     "name":  "warden",
-    "version":  "0.6.2",
+    "version":  "0.6.3",
     "description":  "GAOTU Wallet - private multi-chain crypto wallet for Windows",
     "main":  "src/main.js",
     "private":  true,

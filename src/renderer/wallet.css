@@ -1304,3 +1304,18 @@ img, svg.ic { pointer-events: none; }   /* the price chart is an svg that needs 
 .w-row.hist.wfee .w-hico { transform: scale(.8); transform-origin: center; }
 .w-row.hist.wfee .w-name b, .w-row.hist.wfee .w-num b { font-size: 13px; font-weight: 500; }
 .w-dirb.fee { color: #ff4d6d; } .w-dirb.fee svg { fill: currentColor; }
+
+/* Activity: a transaction the network has not confirmed yet is greyed with a small spinner */
+.w-row.hist.wait { opacity: .5; filter: grayscale(1); }
+.w-load { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.16); border-top-color: rgba(255,255,255,.75); animation: wspin .8s linear infinite; flex: none; }
+.w-row.hist .w-row-acts { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+/* Transaction details popup */
+.w-modal.w-tx { width: 440px; max-width: calc(100vw - 32px); }
+.tx-head { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px 0 14px; }
+.tx-amt { font: 600 24px var(--font-display, inherit); color: #fff; letter-spacing: -.02em; }
+.tx-amt.up { color: #3ddc97; }
+.tx-lines .sw-line b { display: flex; align-items: center; justify-content: flex-end; gap: 6px; overflow: visible; }
+.tx-lines .sw-line.tx-wrap { align-items: flex-start; padding: 9px 0; }
+.tx-lines .tx-long { white-space: normal; word-break: break-all; text-align: right; font: 500 12px/1.45 ui-monospace, Consolas, monospace; color: rgba(255,255,255,.86); }
+.tx-st { display: inline-flex; align-items: center; gap: 7px; }
+.tx-st.ok { color: #3ddc97; } .tx-st.bad { color: #ff5d6c; } .tx-st.wait { color: rgba(255,255,255,.6); }

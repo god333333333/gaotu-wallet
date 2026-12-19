@@ -84,6 +84,36 @@ async function refreshPrices() {
   if (r.ok) { walletState.prices = r.prices; if (state.view === 'wallet') paintWallet(); }
 }
 
+// Money that was just sent comes off the shown balance straight away, before the network has
+// caught up. Each send is remembered here until the network's own balance drops (it landed),
+// the transaction fails, or half an hour passes.
+const HOLD_MS = 30 * 60_000;
+walletState.outHolds = walletState.outHolds || [];
+const acctKeyNow = () => walletState.info.active.wallet + ':' + walletState.info.active.account;
+function decToRaw(str, decimals) {
+  const m = /^(\d*)(?:\.(\d*))?$/.exec(String(str).trim()); if (!m) return 0n;
+  return BigInt((m[1] || '0') + (m[2] || '').padEnd(decimals, '0').slice(0, decimals));
+}
+function holdOut(tokenId, amount, hash) {
+  const t = tokById(tokenId); if (!t || walletState.balances[tokenId] == null) return;
+  const raw = decToRaw(amount, t.decimals); if (raw <= 0n) return;
+  const acct = acctKeyNow(), cur = BigInt(walletState.balances[tokenId]);
+  const held = walletState.outHolds.filter((h) => h.acct === acct && h.id === tokenId).reduce((a, h) => a + BigInt(h.raw), 0n);
+  walletState.outHolds.push({ acct, id: tokenId, raw: raw.toString(), base: (cur + held).toString(), time: Date.now(), hash });
+  walletState.balances = { ...walletState.balances, [tokenId]: (cur > raw ? cur - raw : 0n).toString() };
+}
+function applyOutHolds(bals, acct) {                   // bals: fresh balances from the network, adjusted in place
+  const now = Date.now(), keep = [], orig = {};
+  for (const h of walletState.outHolds) {
+    if (now - h.time > HOLD_MS) continue;
+    if (h.acct !== acct || bals[h.id] == null) { keep.push(h); continue; }
+    if (orig[h.id] == null) orig[h.id] = BigInt(bals[h.id]);
+    if (orig[h.id] < BigInt(h.base)) continue;         // the network has taken it off: nothing left to hold
+    const left = BigInt(bals[h.id]) - BigInt(h.raw); bals[h.id] = (left > 0n ? left : 0n).toString(); keep.push(h);
+  }
+  walletState.outHolds = keep;
+}
+
 // first = baseline load (no deposit animation for what is already there)
 async function refreshBalances(first) {
   if (walletState.refreshing) return;
@@ -97,6 +127,7 @@ async function refreshBalances(first) {
   const stillSame = acctKey === walletState.info.active.wallet + ':' + walletState.info.active.account;
   if (!stillSame) return;
   const prev = walletState.balances;
+  applyOutHolds(r.balances, acctKey);
   walletState.errors = r.errors || {};
   // a failed chain keeps its last known balances instead of flashing to 0
   const merged = { ...prev, ...r.balances };
@@ -129,6 +160,8 @@ async function reloadHistory() {
   const r = await W('history').catch(() => null);
   if (!r || !r.ok || key !== walletState.info.active.wallet + ':' + walletState.info.active.account) return;
   walletState.history = r.items; walletState.histErrors = r.errors || {};
+  const failed = new Set(r.items.filter((x) => x.status === 'failed').map((x) => x.hash));
+  if (walletState.outHolds.some((h) => failed.has(h.hash))) { walletState.outHolds = walletState.outHolds.filter((h) => !failed.has(h.hash)); refreshBalances(false); }   // it never went: the money comes back
   if (state.view === 'wallet' && (walletState.tab === 'history' || walletState.detail) && !$('#wModal')) paintWallet();
 }
 function historyChanged() {
@@ -883,16 +916,52 @@ function historyRows(items) {
     const sx = x.swap && typeof x.swap === 'object' ? x.swap : null;
     const wfee = !x.swap && x.dir === 'out' && x.counterparty && WALLET_FEE_TO.has(String(x.counterparty).toLowerCase());   // the wallet fee that went with a swap
     const verb = wfee ? 'Swap fee ·' : x.swap ? 'Swapped' : x.dir === 'in' ? 'Received' : x.dir === 'self' ? 'Moved' : 'Sent';
-    const link = x.hash && !x.detected ? walletState.info.chains[t.chain].explorer + x.hash : '';
+    const waiting = x.status !== 'confirmed' && x.status !== 'failed';   // sent, not yet in a block
     return `${head}
-      <div class="w-row hist ${wfee ? 'wfee' : ''} ${link ? 'link' : ''}" ${link ? `data-open="${esc(link)}" title="Open in block explorer"` : ''}>
+      <div class="w-row hist link ${wfee ? 'wfee' : ''} ${waiting ? 'wait' : ''}" data-tx="${walletState.history.indexOf(x)}" title="Transaction details">
         <span class="w-hico">${coinSvg(t.symbol, 36)}<span class="w-dirb ${sx ? 'swap' : wfee ? 'fee' : x.dir}">${icon(wfee ? 'heart' : sx ? 'swap2' : x.dir === 'in' ? 'receive' : x.dir === 'self' ? 'swap' : 'send')}</span></span>
         <span class="w-name"><b>${verb} ${esc(t.symbol)}${sx ? ` <i class="w-swto">→</i> ${esc(sx.to)}` : ''}</b><span>${sx ? `via ${esc(sx.service || 'swap service')}` : x.swap ? esc(String(x.counterparty || 'Swap').replace(/^Swap to/, 'To')) : wfee ? 'Wallet fee to the founders' : x.counterparty ? (x.dir === 'in' ? 'From ' : 'To ') + esc(short(x.counterparty)) : esc(walletState.info.chains[t.chain].name)} · ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></span>
         <span class="w-num"><b class="${x.dir === 'in' ? 'up' : ''}">${mask((x.dir === 'in' ? '+' : x.dir === 'out' ? '−' : '') + fmtAmt(amt) + ' ' + esc(t.symbol))}</b><span class="${sx ? 'up' : ''}">${sx ? mask('+' + swNum(sx.toAmount) + ' ' + esc(sx.to)) : usd ? mask(fmtUsd(usd)) : ''}</span></span>
-        <span class="w-row-acts">${x.status !== 'confirmed' ? `<span class="pill ${x.status === 'failed' ? 'bad' : 'dim'}">${esc(x.status)}</span>` : ''}${link ? icon('external') : ''}</span>
+        <span class="w-row-acts">${x.status === 'failed' ? '<span class="pill bad">failed</span>' : waiting ? '<i class="w-load" title="Waiting for the network"></i>' : ''}${icon('chevron')}</span>
       </div>`;
   }).join('');
 }
+// Everything known about one transaction, in a popup; the explorer is one button away.
+function openTx(x) {
+  const t = x && tokById(x.tokenId); if (!t) return;
+  const ch = walletState.info.chains[t.chain], amt = unitsNum(x.amount, t.decimals), usd = amt * (walletState.prices[t.id]?.usd || 0);
+  const sx = x.swap && typeof x.swap === 'object' ? x.swap : null;
+  const wfee = !x.swap && x.dir === 'out' && x.counterparty && WALLET_FEE_TO.has(String(x.counterparty).toLowerCase());
+  const waiting = x.status !== 'confirmed' && x.status !== 'failed';
+  const kind = wfee ? 'Swap fee' : x.swap ? 'Swap' : x.dir === 'in' ? 'Received' : x.dir === 'self' ? 'Moved between your addresses' : 'Sent';
+  const link = x.hash && !x.detected ? ch.explorer + x.hash : '';
+  const d = new Date(x.time), sign = x.dir === 'in' ? '+' : x.dir === 'out' ? '−' : '';
+  const nat = walletState.info.tokens.find((k) => k.chain === t.chain && k.symbol === ch.native);
+  const fee = x.fee && nat && /^\d+$/.test(String(x.fee)) && BigInt(x.fee) > 0n ? unitsNum(x.fee, nat.decimals) : 0;
+  const isAddr = x.counterparty && !/\s/.test(String(x.counterparty));
+  const line = (k, v) => `<div class="sw-line"><span>${k}</span><b>${v}</b></div>`;
+  const cp = (v) => `<span class="tx-long">${esc(v)}</span><button class="w-icon-btn sm" data-copy="${esc(v)}" title="Copy">${icon('copy')}</button>`;
+  const rows = [
+    line('Status', x.status === 'failed' ? '<span class="tx-st bad">Failed</span>' : waiting ? '<span class="tx-st wait"><i class="w-load"></i>Waiting for the network</span>' : '<span class="tx-st ok">Completed</span>'),
+    line('Type', esc(kind)),
+    line('Date', esc(d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) + ', ' + d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' }))),
+    line('Amount', `${esc(sign + fmtAmt(amt))} ${esc(t.symbol)}${usd ? `<i>${esc(fmtUsd(usd))}</i>` : ''}`),
+    sx ? line('You get', `+${esc(swNum(sx.toAmount))} ${esc(sx.to)}`) : '',
+    sx && sx.service ? line('Swap service', esc(sx.service)) : '',
+    isAddr ? `<div class="sw-line tx-wrap"><span>${x.dir === 'in' ? 'From' : 'To'}</span><b>${cp(String(x.counterparty))}</b></div>` : x.counterparty ? line('Details', esc(String(x.counterparty))) : '',
+    wfee ? line('What it is', 'Wallet fee to the founders') : '',
+    line('Network', esc(ch.name)),
+    fee ? line('Network fee', `${esc(fmtAmt(fee))} ${esc(nat.symbol)}${walletState.prices[nat.id]?.usd ? `<i>${esc(fmtUsd(fee * walletState.prices[nat.id].usd))}</i>` : ''}`) : '',
+    x.hash && !x.detected ? `<div class="sw-line tx-wrap"><span>Transaction ID</span><b>${cp(x.hash)}</b></div>` : line('Transaction ID', 'Not known: the app noticed this deposit from the balance'),
+  ].join('');
+  const box = modal(`<div class="tx-head">${coinSvg(t.symbol, 44)}<div class="tx-amt ${x.dir === 'in' ? 'up' : ''}">${esc(sign + fmtAmt(amt))} ${esc(t.symbol)}</div><div class="muted small">${esc(kind)}${usd ? ' · ' + esc(fmtUsd(usd)) : ''}</div></div>
+    <div class="tx-lines">${rows}</div>
+    <div class="w-modal-foot">${link ? `<button class="btn" id="txExp">${icon('external')}Open in explorer</button>` : ''}<button class="btn primary" id="txOk">Done</button></div>`, 'w-tx');
+  box.querySelectorAll('[data-copy]').forEach((b) => (b.onclick = () => copy(b.dataset.copy)));
+  if (link) $('#txExp').onclick = () => warden.openExternal(link);
+  $('#txOk').onclick = closeModal;
+}
+const bindTx = (root) => root.querySelectorAll('[data-tx]').forEach((b) => (b.onclick = () => openTx((walletState.history || [])[+b.dataset.tx])));
 function historyHtml(filterId) {
   const h = walletState.history;
   if (h == null) return `<div class="w-list">${'<div class="w-row skel"><i></i><i></i><i></i></div>'.repeat(4)}</div>`;
@@ -910,11 +979,13 @@ function bindCommon(root) {
   $('#wAcct')?.addEventListener('click', openAccounts);
   $('#wNets')?.addEventListener('click', openTokenManager);
   root.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => warden.openExternal(b.dataset.open)));
+  bindTx(root);
   if (walletState.refreshing) $('#wRefresh')?.classList.add('spin');
 }
 function bindList(root) {
   root.querySelectorAll('[data-token]').forEach((b) => (b.onclick = () => openToken(b.dataset.token)));
   root.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => warden.openExternal(b.dataset.open)));
+  bindTx(root);
   const sm = $('#wShowMore'); if (sm) sm.onclick = () => { walletState.showAll = !walletState.showAll; paintList(); };
 }
 function paintList() {
@@ -1749,7 +1820,8 @@ function showSent(rv, r) {
     <p class="mono small w-hash">${esc(r.hash)}</p>
     <div class="w-modal-foot"><button class="btn" id="wExplorer">${icon('external')}View on explorer</button><button class="btn primary" id="wDone">Done</button></div></div>`;
   const usd = (parseFloat(rv.amount) || 0) * (walletState.prices[rv.tokenId]?.usd || 0);
-  const closeFx = () => { closeModal(); setTimeout(() => { if ($('#wBalance') && animOn('animSend')) cashBurst(usd || parseFloat(rv.amount) || 0, 'out'); }, 180); };
+  holdOut(rv.tokenId, rv.amount, r.hash);
+  const closeFx = () => { closeModal(); if (state.view === 'wallet') paintWallet(); setTimeout(() => { if ($('#wBalance') && animOn('animSend')) cashBurst(usd || parseFloat(rv.amount) || 0, 'out'); }, 180); };
   box.querySelector('[data-close]').onclick = closeFx;
   if (window.mountPixels && animOn('animBackground')) { try { modalPixels = window.mountPixels(box); } catch (_) {} }
   $('#wDone').onclick = closeFx;

@@ -22,7 +22,10 @@
   const IM = [0.8, 0.7, 0.6, 1.3, 1.7, 1.3, 1.7, 1.1, 1.5, 1.1, 1.5]; // inverse mass: heavy core, light hands and feet
   const STICKS = [[HEAD, NECK, L_NECK], [NECK, HIP, L_TORSO], [NECK, EL, L_UA], [EL, HL, L_FA], [NECK, ER, L_UA], [ER, HR, L_FA], [HIP, KL, L_TH], [KL, FL, L_SH], [HIP, KR, L_TH], [KR, FR, L_SH]];
   const SUB = 3, GRAV = 0.19 / (SUB * SUB), DRAG = 0.9968, VMAX = 14, TOP = 38, C = 2; // C: css px per drawn pixel
-  const OFF_KEY = 'ui.noStick2';
+  const OFF_KEY = 'ui.noStick2', MODE_KEY = 'ui.stickMode', MODES = ['fight', 'both', 'chill'];
+  // what they do with their time: only fight, fight with a smoke break now and then, or never fight and just smoke
+  let stickMode = MODES.includes(localStorage.getItem(MODE_KEY)) ? localStorage.getItem(MODE_KEY) : 'fight', breakIn = stickMode === 'chill' ? 3000 : 30000;
+  const peace = () => stickMode === 'chill' && !sesh;   // between sessions in chill mode: nobody fights, they just wander about geeked
   const WPN = {
     pistol: { cool: 400, dmg: 17, sp: 12, spread: 0.05, ammo: 9, n: 1, len: 8, knock: 2.4, rag: 0.35, two: false },
     smg: { cool: 90, dmg: 7, sp: 13, spread: 0.12, ammo: 30, n: 1, len: 11, knock: 1.3, rag: 0.12, two: true },
@@ -45,7 +48,7 @@
     bow: ['.bb..', '...b.', '....b', '....b', '...b.', '.bb..'],
     katana: ['.......ww', '.....ww..', '...ww....', '#.w......', '.#.......'],
   };
-  const SPR_COL = { '#': '#9aa4b6', o: '#6c9a3f', y: '#f2c94c', g: '#7d8a6a', r: '#ff4d5e', b: '#c08a55', w: '#eef2fa', p: '#b57bff', c: '#4d8bff', h: '#3ddc8a', f: '#ffb347' };
+  const SPR_COL = { '#': '#9aa4b6', o: '#6c9a3f', y: '#f2c94c', g: '#7d8a6a', r: '#ff4d5e', b: '#c08a55', w: '#eef2fa', p: '#b57bff', c: '#4d8bff', h: '#3ddc8a', f: '#ffb347', G: '#fdb91e', k: '#ff2f55' };
   // Skills: each fighter carries one at a time, swapped at random. Original pixel versions of classic arena abilities.
   const SKILLS = ['blink', 'hook', 'bolt', 'shield', 'heal', 'stomp', 'beam', 'beam', 'flurry', 'flurry'];
   const SK_ICON = {
@@ -53,12 +56,22 @@
     shield: ['ccccc', 'ccccc', 'ccccc', '.ccc.', '..c..'], heal: ['..h..', '..h..', 'hhhhh', '..h..', '..h..'], stomp: ['f.f.f', '.fff.', 'fffff', '.fff.', 'f.f.f'],
     beam: ['.....', 'ccccc', 'wwwww', 'ccccc', '.....'], flurry: ['f.f.f', '.f.f.', 'f.f.f', '.f.f.', 'f.f.f'],
   };
+  // The lodge: each side throws glowing pixel sigils and plants its banner, which hums over a ritual circle.
+  const SIGIL = {
+    eye: ['...G...', '..GGG..', '..GwG..', '.GwcwG.', '.GGwGG.', 'GGGGGGG'],
+    compass: ['...w...', '..w.w..', 'G.w.w.G', '.Gw.wG.', '.wG.Gw.', 'w..G..w'],
+    star: ['...p...', '..p.p..', 'ppppppp', '.p.w.p.', '.pp.pp.', 'p.....p'],
+    rune: ['..k..', '.kkk.', 'k.k.k', '..k..', '.k.k.', 'k...k'],
+    moon: ['..ww.', '.ww..', 'ww...', 'ww...', '.ww..', '..ww.'],
+  };
+  const SIGIL_COL = { eye: '253,185,30', compass: '253,185,30', star: '181,123,255', rune: '255,47,85', moon: '220,235,255' };
+  const SIGILS = Object.keys(SIGIL);
   const DROPS = ['pistol', 'pistol', 'pistol', 'ak', 'ak', 'ak', 'smg', 'shotgun', 'grenade', 'rocket', 'rocket', 'rocket', 'portal', 'portal', 'portal', 'bow', 'bow', 'katana', 'katana'];
 
   let cv = null, ctx = null, W = 0, H = 0, dpr = 1, raf = 0, on = false, last = 0;
   let rects = [], scanAt = 0, floor = { l: 0, r: 0, t: 0, b: 0, key: 'floor', ki: 0 };
   let mx = -999, my = -999, mvx = 0, mvy = 0, mAt = 0, press = null, held = null, eatClick = 0;
-  let guys = [], blood = [], bullets = [], nades = [], picks = [], fxp = [], stuck = [], ghosts = [], builds = [], buildId = 1, freeze = 0, nextPick = 900, nextEvent = 14000, shake = 0, lastBlood = 0;
+  let guys = [], blood = [], bullets = [], nades = [], picks = [], fxp = [], stuck = [], ghosts = [], builds = [], sigils = [], flags = [], rites = [], sesh = null, fog = 0, fogX = 0, fogY = 0, typed = '', seshArmed = false, buildId = 1, freeze = 0, nextPick = 900, nextEvent = 14000, shake = 0, lastBlood = 0;
   const rnd = (a, b) => a + Math.random() * (b - a);
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const pick = (a) => a[(Math.random() * a.length) | 0];
@@ -70,7 +83,7 @@
       id, band: id ? '#4d8bff' : '#ff4d5e', rgb: id ? '77,139,255' : '255,77,94', dash: null, beam: null, flN: 0, pass: [], cape: null, aura: 0, lastGhost: 0, X: A(), Y: A(), PX: A(), PY: A(), TX: A(), TY: A(), SX: A(), SY: A(),
       mode: 'rag', act: 'idle', actT: 0, think: 800, bx: 0, by: 0, dir: id ? -1 : 1, plat: null, walkTo: 0, walkPh: 0, walkAfter: null, route: null,
       jump: null, hang: null, wallc: null, portal: null, hidden: 0, flyTo: null, fvx: 0, fvy: 0, wing: 0, wingWant: 0, grab: -1,
-      hp: 100, editCd: Infinity, buildCd: Infinity, buildT: 0, armor: 0, armHit: 0, sip: null, sipCd: rnd(2500, 6000), burstN: 0, dead: 0, weapon: null, armT: 0, nadeCd: rnd(2500, 5000), swingT: 0, rush: false, blade: 'steel', skill: null, skillT: 0, skCd: 2500, skShow: 0, shield: 0, cool: 0, aim: 0, aimOn: false, flash: 0, punchT: 0, throwT: 0, hpShow: 0, kills: 0,
+      hp: 100, editCd: Infinity, buildCd: Infinity, buildT: 0, armor: 0, armHit: 0, sip: null, sipCd: rnd(2500, 6000), burstN: 0, dead: 0, weapon: null, armT: 0, nadeCd: rnd(2500, 5000), sigCd: rnd(2200, 5000), flagCd: rnd(4000, 9000), castCd: rnd(5000, 9000), castT: 0, castKind: null, outT: 0, swingT: 0, rush: false, blade: 'steel', skill: null, skillT: 0, skCd: 2500, skShow: 0, shield: 0, cool: 0, aim: 0, aimOn: false, flash: 0, punchT: 0, throwT: 0, hpShow: 0, kills: 0,
       nextBlink: 1500, blinkT: 0, hurt: 0, dizzy: 0, happy: 0, bubble: null, restN: 0, ragT: 0, noRect: 0, upT: 0, afterFall: false,
     };
   }
@@ -528,6 +541,8 @@
     startJump(g, lx, q.t, { land: q });
   }
   function decide(g) {
+    if (sesh) return seshDecide(g);
+    if (peace()) return chillDecide(g);
     const e = foe(g), ps = platforms();
     if (!g.plat) g.plat = nearestUnder(g.bx, g.by, 8);
     if (g.buildCd <= 0 && g.plat && e.hp > 0) {         // crank stairs up at him, or box up
@@ -613,6 +628,124 @@
     const x = g.X[HR], y = g.Y[HR] - 4, dx = e.X[HIP] - x, dy = e.Y[HIP] - y, t = clamp(Math.hypot(dx, dy) / 5.5, 36, 76);
     nades.push({ x, y, vx: dx / t + rnd(-0.3, 0.3), vy: dy / t - 0.5 * 0.14 * t, fuse: 1500 + rnd(-150, 250), rot: 0, own: g });
   }
+  function throwSigil(g, e) {
+    const x = g.X[HR], y = g.Y[HR] - 6, dx = e.X[NECK] - x, dy = e.Y[NECK] - y, d = Math.hypot(dx, dy) || 1, kind = pick(SIGILS);
+    sigils.push({ x, y, vx: dx / d * 4.2, vy: dy / d * 4.2 - 1.2, own: g, kind, col: SIGIL_COL[kind], age: 0, life: 2600 });
+    fxp.push({ ring: true, small: true, col: SIGIL_COL[kind], x, y, age: 0, life: 260, R: 20 });
+    spark(x, y, 6, [SIGIL_COL[kind], '255,255,255'], 2, 260);
+  }
+  function plantFlag(g) {
+    for (let i = flags.length - 1; i >= 0; i--) if (flags[i].own === g) flags[i].life = Math.min(flags[i].life, 400);   // one banner each: the old one folds
+    flags.push({ own: g, key: g.plat.key, ki: g.plat.ki, dx: g.bx - g.plat.l, dir: g.bx + g.dir * 26 > W - 4 ? -1 : g.bx + g.dir * 26 < 4 ? 1 : g.dir, glyph: g.id ? 'compass' : 'eye', cloth: g.id ? '#1d3f8a' : '#8a1626', age: 0, life: 12000, pulse: 1200 });
+    spark(g.bx, g.by, 10, ['253,185,30', '255,255,255'], 2.4, 380); g.buildT = Math.max(g.buildT, 260);
+  }
+  const flagRect = (fl) => (fl.key === 'floor' ? floor : rects.find((r) => r.key === fl.key && r.ki === fl.ki));
+  function castSpell(g) {
+    const e = foe(g), ex = e.X[HIP], top = e.Y[HEAD];
+    spark(g.X[HEAD], g.Y[HEAD] - 16, 14, [g.rgb, '253,185,30', '255,255,255'], 3, 420); shake = Math.max(shake, 2);
+    if (g.castKind === 'rain') {                        // sigils fall out of the air over him
+      for (let k = 0; k < 4; k++) { const kind = pick(SIGILS); sigils.push({ x: clamp(ex + rnd(-46, 46), 8, W - 8), y: Math.max(TOP + 6, top - rnd(150, 210)), vx: 0, vy: 2.4, own: g, kind, col: SIGIL_COL[kind], age: 0, life: 2400, delay: k * 170 }); }
+    } else if (g.castKind === 'orbs') {                 // three leave his hands in a fan and hunt
+      for (let k = -1; k <= 1; k++) { const kind = pick(SIGILS), a = Math.atan2(e.Y[NECK] - g.Y[NECK], e.X[NECK] - g.X[NECK]) + k * 0.75; sigils.push({ x: g.X[HEAD], y: g.Y[HEAD] - 14, vx: Math.cos(a) * 4, vy: Math.sin(a) * 4 - 1, own: g, kind, col: SIGIL_COL[kind], age: 0, life: 2800 }); }
+    } else {                                            // a circle opens under him, then a pillar of light comes down on it
+      const q = e.plat || nearestUnder(ex, e.Y[HIP], 12);
+      rites.push({ own: g, x: ex, y: q ? q.t : e.Y[FL], t: 0, at: 620, col: g.rgb });
+    }
+  }
+  function updateCult(dt, f) {
+    for (const g of guys) if (g.castT > 0) {
+      g.castT -= dt;
+      if (g.mode !== 'alive' || g.hp <= 0) { g.castT = 0; continue; }       // knocked out of it: the spell is lost
+      if (fxp.length < 540 && Math.random() < 0.5) { const a = Math.random() * 6.283; fxp.push({ x: g.bx + Math.cos(a) * 20, y: g.by - 2 + Math.sin(a) * 3, vx: -Math.cos(a) * 0.5, vy: -rnd(0.8, 1.8), age: 0, life: rnd(260, 520), col: Math.random() < 0.4 ? '253,185,30' : g.rgb, s: 1, g: -0.02 }); }
+      if (g.castT <= 0) castSpell(g);
+    }
+    for (let i = rites.length - 1; i >= 0; i--) {
+      const rt = rites[i]; const was = rt.t; rt.t += dt;
+      if (was < rt.at && rt.t >= rt.at) {
+        const e = foe(rt.own);
+        fxp.push({ beam: true, x: rt.x, y: rt.y, age: 0, life: 360 }); fxp.push({ ring: true, small: true, col: rt.col, x: rt.x, y: rt.y - 6, age: 0, life: 320, R: 44 });
+        spark(rt.x, rt.y - 4, 18, [rt.col, '253,185,30', '255,255,255'], 4, 460); shake = Math.max(shake, 5);
+        if (e.hp > 0 && e.hidden <= 0 && Math.abs(e.X[HIP] - rt.x) < 24 && e.Y[HIP] < rt.y + 12 && e.Y[HIP] > rt.y - 90) { const died = hurtGuy(e, 20, rt.own); if (e.mode !== 'rag' && (died || Math.random() < 0.7)) toRag(e, rnd(-2, 2), -4.5); }
+      }
+      if (rt.t > rt.at + 380) rites.splice(i, 1);
+    }
+    for (let i = sigils.length - 1; i >= 0; i--) {
+      const sg = sigils[i], e = foe(sg.own);
+      if (sg.delay > 0) { sg.delay -= dt; continue; }
+      sg.age += dt; sg.life -= dt;
+      const tx = e.X[NECK], ty = (e.Y[NECK] + e.Y[HIP]) / 2, dx = tx - sg.x, dy = ty - sg.y, d = Math.hypot(dx, dy) || 1;
+      if (e.hp > 0 && e.hidden <= 0) { sg.vx += dx / d * 0.16 * f; sg.vy += dy / d * 0.16 * f; }            // it bends toward him
+      const v = Math.hypot(sg.vx, sg.vy) || 1, cap = 5.2; if (v > cap) { sg.vx *= cap / v; sg.vy *= cap / v; }
+      sg.x += sg.vx * f; sg.y += sg.vy * f;
+      if (fxp.length < 540 && Math.random() < 0.6) fxp.push({ x: sg.x + rnd(-3, 3), y: sg.y + rnd(-3, 3), vx: rnd(-0.3, 0.3), vy: rnd(-0.3, 0.3), age: 0, life: rnd(200, 420), col: Math.random() < 0.3 ? '255,255,255' : sg.col, s: 1, g: 0 });
+      let gone = sg.life <= 0 || sg.x < -30 || sg.x > W + 30 || sg.y < -30 || sg.y > H + 30;
+      if (!gone && e.hp > 0 && e.hidden <= 0 && d < 13) {
+        const ux = sg.vx / v, uy = sg.vy / v, died = hurtGuy(e, 13, sg.own);
+        burst(sg.x, sg.y, sg.col, true); fxp.push({ ring: true, small: true, col: sg.col, x: sg.x, y: sg.y, age: 0, life: 300, R: 34 }); shake = Math.max(shake, 2);
+        if (e.mode !== 'rag' && (died || Math.random() < 0.45)) toRag(e, ux * 4, uy * 4 - 1.4);
+        gone = true;
+      }
+      if (gone) { spark(sg.x, sg.y, 12, [sg.col, '255,255,255'], 3, 380); sigils.splice(i, 1); }
+    }
+    for (let i = flags.length - 1; i >= 0; i--) {
+      const fl = flags[i], r = flagRect(fl);
+      fl.age += dt; fl.life -= dt;
+      if (!r || fl.life <= 0) { flags.splice(i, 1); continue; }
+      fl.x = clamp(r.l + fl.dx, r.l + 2, r.r - 2); fl.y = r.t;
+      if (fxp.length < 540 && Math.random() < 0.12) fxp.push({ x: fl.x + rnd(-20, 20), y: fl.y - 1, vx: 0, vy: -rnd(0.3, 0.9), age: 0, life: rnd(500, 900), col: Math.random() < 0.25 ? '255,255,255' : '253,185,30', s: 1, g: -0.004 });
+      fl.pulse -= dt;
+      if (fl.pulse <= 0) {                               // the circle hums: the other side is stung if he stands in it
+        fl.pulse = 2200;
+        fxp.push({ ring: true, small: true, col: '253,185,30', x: fl.x, y: fl.y - 6, age: 0, life: 320, R: 46 });
+        const e = foe(fl.own);
+        if (e.hp > 0 && e.hidden <= 0 && Math.hypot(e.X[HIP] - fl.x, e.Y[HIP] - (fl.y - 14)) < 50) { hurtGuy(e, 5, fl.own); spark(e.X[NECK], e.Y[NECK], 8, ['253,185,30', '255,255,255'], 2.6, 300); }
+      }
+    }
+  }
+  function drawFlag(fl, now) {
+    if (fl.x == null) return;
+    const cx = cell(fl.x), cy = cell(fl.y), k = Math.min(1, fl.age / 280), hgt = Math.round(19 * k), glyph = SIGIL[fl.glyph];
+    ctx.globalAlpha = fl.life < 400 ? Math.max(0, fl.life / 400) : 1;
+    for (let q = 0; q < 20; q++) {                      // ritual circle on the ground, turning
+      const a = q * 0.314 + now * 0.0016; ctx.fillStyle = q % 5 ? 'rgba(253,185,30,.6)' : '#fff';
+      pbox(cx + Math.round(Math.cos(a) * 12), cy + Math.round(Math.sin(a) * 2), 1, 1);
+    }
+    for (let q = 0; q < 3; q++) { const a = q * 2.094 - now * 0.0022; ctx.fillStyle = 'rgba(181,123,255,.8)'; pbox(cx + Math.round(Math.cos(a) * 7), cy + Math.round(Math.sin(a) * 1), 1, 1); }
+    ctx.fillStyle = '#000'; pbox(cx - 1, cy - hgt - 1, 3, hgt + 1);
+    ctx.fillStyle = '#c8d0dc'; pbox(cx, cy - hgt, 1, hgt);
+    ctx.fillStyle = '#fdb91e'; pbox(cx - 1, cy - hgt - 2, 3, 2);
+    if (k >= 1) {
+      const col = (i) => cx + fl.dir * (2 + i), top = (i) => cy - hgt + 1 + Math.round(Math.sin(now * 0.006 + i * 0.7) * (i / 8) * 1.5), tall = (i) => (i === 3 || i === 5 ? 9 : i === 4 ? 8 : 10);   // swallow-tail hem
+      ctx.fillStyle = '#000'; for (let i = 0; i < 9; i++) pbox(col(i) - 1, top(i) - 1, 3, tall(i) + 2);
+      for (let i = 0; i < 9; i++) {
+        ctx.fillStyle = fl.cloth; pbox(col(i), top(i), 1, tall(i));
+        ctx.fillStyle = '#fdb91e'; pbox(col(i), top(i), 1, 1); pbox(col(i), top(i) + tall(i) - 1, 1, 1);
+        if (i >= 1 && i <= 7) for (let j = 0; j < glyph.length; j++) { const ch = glyph[j][fl.dir > 0 ? i - 1 : 7 - i]; if (ch && ch !== '.') { ctx.fillStyle = SPR_COL[ch]; pbox(col(i), top(i) + 2 + j, 1, 1); } }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  function drawCast(g, now) {                           // the circle he stands in while casting, and the sign over his head
+    const cx = cell(g.bx), cy = cell(g.by), k = 1 - g.castT / 850;
+    for (let q = 0; q < 16; q++) { const a = q * 0.3927 + now * 0.006; ctx.fillStyle = q % 4 ? `rgba(${g.rgb},.85)` : '#fff'; pbox(cx + Math.round(Math.cos(a) * 11), cy + Math.round(Math.sin(a) * 2), 1, 1); }
+    for (let q = 0; q < 8; q++) { const a = q * 0.785 - now * 0.008; ctx.fillStyle = 'rgba(253,185,30,.9)'; pbox(cx + Math.round(Math.cos(a) * 6), cy + Math.round(Math.sin(a) * 1), 1, 1); }
+    const kind = g.castKind === 'pillar' ? 'eye' : g.castKind === 'rain' ? 'star' : 'compass', rows = SIGIL[kind], y = g.Y[HEAD] - 16 - k * 8;
+    ctx.fillStyle = `rgba(${SIGIL_COL[kind]},${0.2 + 0.25 * k})`; pdisc(g.X[HEAD], y - 6, 5 + Math.round(k * 3));
+    sprite(rows, g.X[HEAD], y, false);
+  }
+  function drawRite(rt, now) {                          // where the pillar will land: a circle that tightens
+    if (rt.t >= rt.at) return;
+    const cx = cell(rt.x), cy = cell(rt.y), k = rt.t / rt.at, R = 14 - k * 6;
+    for (let q = 0; q < 18; q++) { const a = q * 0.349 + now * 0.01; ctx.fillStyle = q % 3 ? `rgba(${rt.col},.9)` : '#fff'; pbox(cx + Math.round(Math.cos(a) * R), cy + Math.round(Math.sin(a) * R * 0.2), 1, 1); }
+    if (((now / 70) | 0) % 2) { ctx.fillStyle = 'rgba(253,185,30,.8)'; pbox(cx, cy - 2 - Math.round(k * 30), 1, Math.round(k * 30)); }
+  }
+  function drawSigil(sg, now) {
+    if (sg.delay > 0) return;
+    const rows = SIGIL[sg.kind], bob = Math.sin(sg.age * 0.02) * 1.5, fl = ((sg.age / 130) | 0) % 2;
+    ctx.fillStyle = `rgba(${sg.col},.22)`; pdisc(sg.x, sg.y + bob, 6 + fl);
+    ctx.fillStyle = `rgba(${sg.col},.35)`; pdisc(sg.x, sg.y + bob, 4);
+    sprite(rows, sg.x, sg.y + bob + rows.length * C / 2, !!fl);
+  }
   function combat(g, o, now, dt, f) {
     g.cool -= dt;
     const e = foe(g), a = g.act;
@@ -621,6 +754,12 @@
     const sx = g.X[NECK], sy = g.Y[NECK], ex = e.X[NECK], ey = (e.Y[NECK] + e.Y[HIP]) / 2, dx = ex - sx, dy = ey - sy, dist = Math.hypot(dx, dy);
     if (a === 'idle' || a === 'land') g.dir = dx >= 0 ? 1 : -1;
     if (a === 'hang' || a === 'climb' || a === 'crouch' || a === 'shake' || a === 'cheer' || a === 'wall' || a === 'portal' || a === 'dash' || a === 'beam' || a === 'flurry' || a === 'sip') return;
+    if (g.castT > 0) {                                // mid-spell: both arms up, rooted to the spot
+      const wb = Math.sin(now * 0.03) * 0.18;
+      o.aL = 2.85 + wb; o.aR = 2.85 - wb; o.bL = o.bR = 0.15; o.handL = o.handR = null; o.tilt = -g.dir * 0.12; o.crouch = 0.08;
+      g.think = Math.max(g.think, 200);
+      return;
+    }
     if (g.buildCd <= 0 && g.hurt > 380 && g.plat && (a === 'idle' || a === 'walk' || a === 'land')) {   // just got shot: throw a wall up
       if (Math.random() < 0.85) { const m = pickMat(); buildWall(g, dx >= 0 ? 1 : -1, m, 0); if (Math.random() < 0.45) buildRoof(g, m, 90); g.buildT = 280; g.buildCd = rnd(700, 1500); g.editCd = 500; if (a === 'idle') g.think = Math.max(g.think, 700); } else g.buildCd = 400;
     }
@@ -633,6 +772,16 @@
       g.dir = dx >= 0 ? 1 : -1; lob(g, e); g.nadeCd = rnd(1500, 3400); g.throwT = 260;
       if (Math.random() < 0.3) say(g, pick(['catch!', 'nade!', 'heads up', 'present for you']), 800);
     }
+    // the lodge: a sigil thrown across the room now and then, and a banner planted where he stands
+    g.sigCd -= dt;
+    if (g.sigCd <= 0 && !busy && dist > 90 && dist < 560) { g.dir = dx >= 0 ? 1 : -1; throwSigil(g, e); g.sigCd = rnd(2600, 5200); g.throwT = 260; }
+    g.castCd -= dt;
+    if (g.castCd <= 0 && !busy && g.plat && (a === 'idle' || a === 'land') && dist > 70 && dist < 620) {
+      g.castCd = rnd(6500, 11000); g.castT = 850; g.castKind = pick(['rain', 'pillar', 'orbs', 'pillar', 'rain']); g.dir = dx >= 0 ? 1 : -1;
+      fxp.push({ ring: true, small: true, col: g.rgb, x: g.bx, y: g.by - 4, age: 0, life: 300, R: 26 });
+    }
+    g.flagCd -= dt;
+    if (g.flagCd <= 0 && g.plat && g.plat.key !== 'build' && (a === 'idle' || a === 'walk' || a === 'land')) { plantFlag(g); g.flagCd = rnd(9000, 16000); }
     // blade work: the katana, a drawn sword when he charges in, or when he has nothing else
     if ((kat || g.rush || !w) && dist < 50 && g.cool <= 0 && !busy) { doSlash(g, e, kat ? 30 : 19, dx); if (kat) w.ammo--; g.rush = false; g.think = Math.min(g.think, 250); }
     if (w && !kat && w.type === 'grenade') {
@@ -707,6 +856,13 @@
   }
   function updateWorld(dt, f, now) {
     updateBuilds(dt);
+    if (!sesh && guys.length > 1 && !held && stickMode !== 'fight') {
+      if ((breakIn -= dt) <= 0) { breakIn = 60000; startSesh(guys[Math.random() < 0.5 ? 0 : 1]); }
+    }
+    fog = Math.max(0, fog - dt * (sesh ? 0.000012 : 0.00007));
+    updateCult(dt, f);
+    if (sesh) { updateSesh(dt, now); nextEvent = Math.max(nextEvent, 4000); }
+    else if (peace()) { nextEvent = Math.max(nextEvent, 4000); if (bullets.length || nades.length || sigils.length) { bullets = []; nades = []; sigils = []; rites = []; } }
     nextEvent -= dt;
     if (nextEvent <= 0) {                             // every so often something happens to everyone
       nextEvent = rnd(6000, 11000);
@@ -788,7 +944,7 @@
       const p = fxp[i];
       p.age += dt;
       if (p.age >= p.life) { fxp[i] = fxp[fxp.length - 1]; fxp.pop(); continue; }
-      if (!p.ring && !p.slash && !p.beam && !p.bolt && !p.chain && !p.portal && !p.burst) { p.vy += p.g * f; p.vx *= Math.pow(0.96, f); p.vy *= Math.pow(0.96, f); p.x += p.vx * f; p.y += p.vy * f; }
+      if (!p.ring && !p.slash && !p.beam && !p.bolt && !p.chain && !p.portal && !p.burst && !p.sring) { p.vy += p.g * f; p.vx *= Math.pow(0.96, f); p.vy *= Math.pow(0.96, f); p.x += p.vx * f; p.y += p.vy * f; }
     }
     for (let i = blood.length - 1; i >= 0; i--) {     // blood flies, sticks where it lands, runs a little, fades away
       const p = blood[i];
@@ -1093,9 +1249,9 @@
       }
     }
     if (g.mode !== 'alive') return;
-    combat(g, o, now, dt, f);
+    if (sesh) seshAct(g, o, now, dt); else if (peace()) chillAct(g, o, now, dt); else combat(g, o, now, dt, f);
     pose(g, o);
-    useSkill(g, dt);
+    if (!sesh && !peace()) useSkill(g, dt);
     if (g.mode !== 'alive') return;
     // a fast swipe of the cursor through him knocks him flying
     if (now - mAt < 300 && Math.hypot(mvx, mvy) > 24) {
@@ -1137,9 +1293,9 @@
     g.flash = Math.max(0, g.flash - dt); g.punchT = Math.max(0, g.punchT - dt); g.swingT = Math.max(0, g.swingT - dt); g.throwT = Math.max(0, g.throwT - dt); g.hpShow = Math.max(0, g.hpShow - dt);
     g.nextBlink -= dt; if (g.nextBlink < 0) { g.blinkT = 130; g.nextBlink = rnd(1400, 4600); } g.blinkT = Math.max(0, g.blinkT - dt);
     if (g.bubble && (g.bubble.age += dt) > g.bubble.life) g.bubble = null;
-    if (g.hp > 0 && g.mode === 'alive' && g.act !== 'hang' && g.act !== 'climb' && g.act !== 'wall' && (g.armT -= dt) <= 0) giveWeapon(g, !!g.weapon);
+    if (g.hp > 0 && g.mode === 'alive' && g.act !== 'hang' && g.act !== 'climb' && g.act !== 'wall' && !sesh && !peace() && (g.armT -= dt) <= 0) giveWeapon(g, !!g.weapon);
     g.hidden = Math.max(0, g.hidden - dt); g.sipCd -= dt; g.editCd -= dt; g.buildCd -= dt; g.buildT = Math.max(0, g.buildT - dt); g.armHit = Math.max(0, g.armHit - dt);
-    capeStep(g, f, now);
+
     if (g.aura > 0) {                                 // powered up: energy streams off him, and he acts faster
       g.aura -= dt; g.cool -= dt * 0.6;
       if (fxp.length < 540 && Math.random() < 0.6) fxp.push({ x: g.X[HIP] + rnd(-11, 11), y: g.Y[HIP] + rnd(-8, 24), vx: rnd(-0.2, 0.2), vy: -rnd(1.4, 3), age: 0, life: rnd(220, 480), col: Math.random() < 0.6 ? g.rgb : '255,255,255', s: Math.random() < 0.3 ? 2 : 1, g: -0.03 });
@@ -1160,6 +1316,342 @@
       for (let i = 0; i < N; i++) { g.PX[i] = g.X[i]; g.PY[i] = g.Y[i]; g.X[i] = g.SX[i] + (g.TX[i] - g.SX[i]) * e; g.Y[i] = g.SY[i] + (g.TY[i] - g.SY[i]) * e; }
       if (k >= 1) { g.mode = 'alive'; setAct(g, g.afterFall ? 'shake' : 'idle'); g.think = rnd(100, 500); }
     } else alive(g, dt, f, now);
+    // never lost: whoever ends up outside the window (thrown, flown, pushed) drops back in from the top
+    const hx = g.X[HIP], hy = g.Y[HIP], lost = !(hx > -24 && hx < W + 24 && hy > -220 && hy < H + 50);
+    if (g.grab >= 0 || !lost) g.outT = 0;
+    else if (!isFinite(hx + hy) || (g.outT += dt) > 700) rescue(g);
+  }
+  function rescue(g) {
+    const x = clamp(isFinite(g.X[HIP]) ? g.X[HIP] : W / 2, 50, Math.max(50, W - 50)), y = TOP + 70;
+    pose(g, { fx: x, fy: y, dir: g.dir || 1 });
+    for (let i = 0; i < N; i++) { g.X[i] = g.PX[i] = g.TX[i]; g.Y[i] = g.PY[i] = g.TY[i]; }
+    g.bx = x; g.by = y; g.outT = 0;
+    toRag(g, 0, 0);
+    spark(x, y - 20, 14, [g.rgb, '255,255,255'], 2.6, 360);
+  }
+
+  // ---------------------------------------------------------------- the session
+  // Hold one of them, type "blunt", let go: the fight stops, they meet on the floor, one lights a fat
+  // blunt and it goes back and forth - pulls, held breaths, smoke tricks, ash tapped off, the wrap
+  // burning down to a roach that is flicked away - and then the fight is back on.
+  const SESH_TRICKS = ['cloud', 'rings', 'up', 'dragon', 'french', 'cloud', 'rings'];
+  const SESH_DUR = { light: 2300, hit: 1500, hold: 650, exhale: 2600, meet: 5000, pass: 950, finish: 2800 };
+  const CART_DUR = { hit: 10000, hold: 500, exhale: 4200 };   // the cart: a ten second pull until it blinks, then all of it comes out
+  const SESH_APART = 46, SESH_MEET = 20;               // how far each stands from the middle; and when the blunt changes hands
+  const ease = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k));
+  const mix = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+  const seshSide = (g) => (g.id ? 1 : -1);
+  const seshHome = (g) => clamp(sesh.cx + seshSide(g) * SESH_APART, floor.l + 12, floor.r - 12);
+  const seshReady = (g) => g.mode === 'alive' && g.act === 'idle' && !!g.plat && g.plat.key === 'floor' && Math.abs(g.bx - sesh.cx) < 150;
+  const smoke = (x, y, vx, vy, r, life) => {
+    if (fxp.length < 760) fxp.push({ puff: true, sm: true, x, y, vx, vy, g: -0.008, age: 0, life: life * 1.9, r });
+    if (fxp.length < 760 && Math.random() < 0.16) fxp.push({ puff: true, sm: true, hz: true, x: x + vx * 9, y: y + vy * 9 - 4, vx: vx * 0.5 + rnd(-0.3, 0.3), vy: vy * 0.3 - rnd(0.05, 0.3), g: -0.0015, age: 0, life: rnd(9000, 16000), r: rnd(2.5, 4.5) });
+    fog = Math.min(1, fog + 0.0005);
+  };
+  function seshPhase(name) {
+    const s = sesh; s.phase = name; s.t = 0; s.dur = (s.kind === 'cart' && CART_DUR[name]) || SESH_DUR[name] || 1000; s.emit = 0; s.done = false;
+    if (s.kind === 'cart' && name === 'hit') { s.blink = Math.random() < 0.45; if (!s.blink) s.dur = 2400; }      // not every pull is a blinker
+    if (name === 'exhale') {
+      const cart = s.kind === 'cart';
+      s.trick = pick(SESH_TRICKS.filter((t) => t !== s.trick));
+      if (cart && !s.blink) s.dur = SESH_DUR.exhale;
+    }
+    if (name === 'cough') s.dur = rnd(3000, 4600);
+    if (name === 'tweak') s.dur = 10000;
+  }
+  function startSesh(g) {
+    sesh = { phase: 'gather', t: 0, dur: 0, cx: clamp(g.X[HIP], 110, Math.max(110, W - 110)), hit: 0, holder: 0, len: 1, len0: 1, ash: 0, emit: 0, blunt: null, glow: 0, lit: false, done: false, flame: null, ghost: null, trick: null, kind: Math.random() < 0.5 ? 'cart' : 'blunt', hits: 8 };
+    if (sesh.kind === 'cart') sesh.hits = 4;
+    fogX = sesh.cx; fogY = floor.t - 52;
+    bullets = []; nades = []; sigils = []; rites = []; flags = []; ghosts = [];
+    for (const q of guys) { q.weapon = null; q.castT = 0; q.dash = null; q.beam = null; q.aura = 0; q.shield = 0; q.sipCd = 1e9; q.rush = false; q.think = Math.min(q.think, 200); q.mood = 'stand'; q.moodT = rnd(600, 1600); q.roam = 0; q.smk = null; q.high = 0; if (q.hp <= 0) q.dead = Math.min(q.dead, 60); else q.hp = 100; }
+    spark(g.X[HEAD], g.Y[HEAD] - 8, 16, ['120,220,120', '255,255,255'], 2.6, 420);
+  }
+  // Chill mode between sessions: about two minutes of drifting round the floor, swaying, and now and then just falling over.
+  function chillDecide(g) {
+    if (!g.plat) g.plat = nearestUnder(g.bx, g.by, 8);
+    if (g.plat && g.plat.key === 'floor') {
+      if (Math.random() < 0.7) { const x = clamp(g.bx + rnd(-220, 220), floor.l + 14, floor.r - 14); g.walkTo = x; g.dir = x > g.bx ? 1 : -1; setAct(g, 'walk'); }
+      else setAct(g, 'idle');
+      g.think = rnd(1400, 4200);
+    } else goTo(g, floor, clamp(g.bx + rnd(-120, 120), floor.l + 14, floor.r - 14));
+  }
+  function chillAct(g, o, now, dt) {
+    g.weapon = null; g.aimOn = false; g.hp = Math.max(g.hp, 60);
+    o.lean = (o.lean || 0) + Math.sin(now * 0.0021 + g.id * 2.3) * 0.09; o.tilt = (o.tilt || 0) + Math.sin(now * 0.0013 + g.id) * 0.14;   // unsteady on his feet
+    if (g.plat && g.grab < 0 && Math.random() < dt / 16000) {      // too geeked: over he goes
+      const d = g.dir || 1;
+      toRag(g, d * rnd(0.8, 2.2), -rnd(0.5, 1.6));
+      if (fxp.length < 600) for (let k = 0; k < 4; k++) fxp.push({ x: g.X[HEAD] + rnd(-4, 4), y: g.Y[HEAD] - 6, vx: rnd(-0.4, 0.4), vy: -rnd(0.3, 0.8), age: 0, life: rnd(500, 900), col: '255,236,150', s: 1, g: 0 });
+    }
+  }
+  function endSesh() {
+    breakIn = stickMode === 'chill' ? rnd(105000, 135000) : rnd(45000, 90000);
+    sesh = null;
+    for (const q of guys) { q.smk = null; q.high = 0; q.sipCd = rnd(3000, 7000); q.armT = rnd(500, 1500); q.think = rnd(300, 800); q.cool = 600; q.sigCd = rnd(2500, 5000); q.castCd = rnd(5000, 9000); q.flagCd = rnd(4000, 9000); q.nadeCd = rnd(2500, 5000); }
+  }
+  function seshDecide(g) {                             // getting to the floor near the spot; from there seshAct walks him
+    const x = seshHome(g);
+    if (!g.plat) g.plat = nearestUnder(g.bx, g.by, 8);
+    if (g.plat && g.plat.key === 'floor') {
+      if (Math.abs(g.bx - sesh.cx) >= 140) { g.walkTo = x; g.dir = x > g.bx ? 1 : -1; setAct(g, 'walk'); }
+      else g.think = 140;
+    } else goTo(g, floor, x);
+  }
+  function seshCarry(g) {                              // the long way round failed: he is simply set down at his spot
+    if (g.grab >= 0) return;
+    g.mode = 'alive'; g.plat = floor; g.bx = seshHome(g); g.by = floor.t; g.jump = null; g.flyTo = null; g.hang = null; g.wallc = null; g.dash = null; g.portal = null; g.hidden = 0; g.wingWant = 0; g.route = null; g.walkAfter = null;
+    g.dir = -seshSide(g); setAct(g, 'idle'); g.think = 140;
+    pose(g, { fx: g.bx, fy: g.by, dir: g.dir });
+    for (let i = 0; i < N; i++) { g.X[i] = g.PX[i] = g.TX[i]; g.Y[i] = g.PY[i] = g.TY[i]; }
+  }
+  // What he does with himself between pulls: wander off a few steps, squat, nod along, stretch, kick at the floor, look at the ceiling.
+  function seshMood(g, has, dt) {
+    g.moodT -= dt;
+    if (g.moodT > 0) return;
+    const busy = has && (sesh.phase === 'hit' || sesh.phase === 'hold' || sesh.phase === 'light');
+    g.mood = pick(busy ? ['stroll', 'stand', 'nod', 'stroll'] : has ? ['stroll', 'stroll', 'squat', 'nod', 'kick', 'look'] : ['stroll', 'stroll', 'squat', 'nod', 'stretch', 'kick', 'look', 'stroll']);
+    g.moodT = g.mood === 'stretch' ? 1500 : rnd(1900, 3600); g.moodAt = 0;
+    if (g.mood === 'stroll') g.roam = rnd(-14, 58);    // mostly outward, away from the middle
+  }
+  // his pose for this moment of the session, and where the blunt is if he has it
+  function seshAct(g, o, now, dt) {
+    g.weapon = null; g.aimOn = false; g.smk = null;
+    const s = sesh;
+    if (s.phase === 'gather' || !seshReady(g)) return;
+    const has = s.holder === g.id, p = Math.min(1, s.t / s.dur), f = dt / 16.67, side = seshSide(g), meeting = s.phase === 'meet' || s.phase === 'pass';
+    const tw = has && s.phase === 'tweak';
+    if (tw && (g.twT = (g.twT || 0) - dt) <= 0) { g.twT = rnd(300, 750); g.roam = rnd(-30, 75); }     // cannot stand still
+    seshMood(g, has, dt); g.moodAt = (g.moodAt || 0) + dt;
+    // where he wants to be: his own patch of floor, or in close for the hand-off
+    const want = clamp(meeting ? s.cx + side * SESH_MEET : seshHome(g) + side * g.roam, floor.l + 12, floor.r - 12), gap = want - g.bx;
+    const walking = Math.abs(gap) > 1.4;
+    let d = -side;                                      // faces the other one unless he is walking away
+    if (walking) {
+      const sp = Math.min(Math.abs(gap), (tw ? 2.9 : meeting ? 1.9 : 1.15) * f), wd = gap > 0 ? 1 : -1;
+      g.bx += wd * sp; g.walkPh += 0.26 * f * (meeting ? 1.4 : 1); d = wd;
+      const p1 = g.walkPh, p2 = g.walkPh + Math.PI;
+      o.offL = wd * Math.cos(p1) * 6; o.liftL = Math.max(0, -Math.sin(p1)) * 4; o.offR = wd * Math.cos(p2) * 6; o.liftR = Math.max(0, -Math.sin(p2)) * 4;
+      o.aL = Math.cos(p2) * 0.45; o.bL = 0.5; o.lean = wd * 0.08; o.bob = -Math.abs(Math.sin(p1)) * 1.1;
+    } else {
+      o.lean = Math.sin(now * 0.0018 + g.id * 1.7) * 0.035; o.bob = Math.sin(now * 0.003 + g.id * 2) * 0.5;
+    }
+    g.dir = d; o.dir = d; o.crouch = 0;
+    const mk = Math.min(1, g.moodAt / 350, Math.max(0, g.moodT) / 350);   // moods ease in and out
+    if (!walking && !meeting) {
+      if (g.mood === 'squat') { o.crouch = 0.72 * ease(mk); o.lean = d * 0.1 * mk; o.aL = 0.9 * mk; o.bL = 0.9; }
+      else if (g.mood === 'nod') o.tilt = Math.sin(now * 0.011) * 0.16 * mk;
+      else if (g.mood === 'look') o.tilt = -d * 0.32 * mk;
+      else if (g.mood === 'kick') { const sw = Math.sin(now * 0.009); o.liftR = Math.max(0, sw) * 7 * mk; o.offR = d * (5 + sw * 7 * mk); o.lean = -d * 0.05 * mk; }
+      else if (g.mood === 'stretch' && !has) { const wb = Math.sin(now * 0.006) * 0.1; o.aL = (2.9 + wb) * mk; o.aR = (2.9 - wb) * mk; o.bL = o.bR = 0.15; o.torso = -d * 0.12 * mk; o.tilt = -d * 0.2 * mk; }
+    }
+    const cr = o.crouch * LEG * 0.4, rest = [g.bx + d * 10, g.by - 29 + cr], lips = g.dir === d && Math.abs(g.X[HEAD] - g.bx) < 16 ? [g.X[HEAD] + d * 6, g.Y[HEAD] + 3] : [g.bx + d * 7, g.by - 49 + cr], mid = [s.cx + side * 3, g.by - 36];
+    let hand = has ? rest : null, up = 0, mine = has;   // up: 0 held low, pointing up; 1 at the lips, pointing out
+    if (g.high > 0) g.smk = 'chill';
+    if (s.phase === 'light') {
+      if (has) {                                       // his own lighter comes up in the other hand
+        const k = ease(p * 3), lk = p < 0.8 ? ease((p - 0.15) * 4) : ease((1 - p) * 5);
+        hand = mix(rest, lips, k); up = k; o.tilt = d * 0.1; g.smk = 'pull';
+        const tipx = lips[0] + d * (1 + 4 + 9 * s.len), fl = [tipx - d * 1, lips[1] + 4];
+        o.handL = mix([g.bx + d * 6, g.by - 28], fl, lk); s.flame = lk > 0.92 ? [tipx, lips[1] - 1] : null;
+      }
+    } else if (s.phase === 'hit') {
+      if (has && s.kind === 'cart') {                 // the blinker: ten seconds on it, leaning further and further back, shaking by the end
+        const bk = s.blink ? 1 : 0.3, k = ease(p * (s.blink ? 14 : 4)), late = s.blink ? Math.max(0, (p - 0.8) / 0.2) : 0;
+        hand = mix(rest, [lips[0] + d * 4, lips[1] + 5], k); up = k; g.smk = k > 0.6 ? 'pull' : g.smk;
+        o.torso = (o.torso || 0) - d * (0.05 + 0.13 * p * bk) * k + Math.sin(now * 0.06) * 0.03 * late; o.tilt = -d * (0.06 + 0.16 * p * bk) * k; o.bob = (o.bob || 0) + Math.sin(now * 0.07) * 0.8 * late;
+      } else if (has) { const k = ease(p * 4); hand = mix(rest, lips, k); up = k; o.torso = (o.torso || 0) - d * 0.07 * k; o.tilt = -d * 0.08 * k; g.smk = k > 0.6 ? 'pull' : g.smk; }
+      else if (s.kind === 'cart' && s.blink && !walking && p > 0.5) o.tilt = Math.sin(now * 0.012) * 0.12;        // the other one counts along
+    } else if (s.phase === 'hold') {
+      if (has) {
+        const k = ease(p * 1.6); hand = mix(s.kind === 'cart' ? [lips[0] + d * 4, lips[1] + 5] : lips, rest, k); up = 1 - k; o.torso = (o.torso || 0) - d * 0.09; o.tilt = -d * 0.1; g.smk = 'hold';
+        if (s.kind === 'blunt' && s.hit % 2 === 1 && p > 0.45) hand = [hand[0], hand[1] + Math.sin(p * 40) * 1.6];        // tapping the ash off
+      }
+    } else if (s.phase === 'exhale') {
+      if (has) { const k = Math.sin(Math.min(1, p * 1.4) * Math.PI), tr = s.trick; o.tilt = tr === 'ghost' ? d * 0.05 : -d * (tr === 'up' ? 0.42 : 0.2) * k; o.torso = (o.torso || 0) - d * 0.05 * k; g.smk = p < 0.75 ? 'blow' : 'chill';
+        if (s.kind === 'cart' && s.blink && p > 0.72) { o.torso += Math.sin(now * 0.05) * 0.09; o.bob = (o.bob || 0) + Math.abs(Math.sin(now * 0.05)) * 1.5; g.smk = 'blow'; } }   // and then the cough
+      else if (!walking && Math.abs(g.bx - guys[s.holder].bx) < 70 && s.trick === 'cloud' && p > 0.2 && p < 0.8) o.handL = [g.bx + d * 9, g.by - 47 + cr + Math.sin(now * 0.03) * 4];   // waves it out of his face
+    } else if (s.phase === 'cough') {
+      if (has) {                                       // doubled over, fist at his chest, every cough throwing him forward
+        const j = Math.pow(Math.abs(Math.sin(s.t * 0.0085)), 3), kin = ease(p * 6) * ease((1 - p) * 6);
+        o.torso = (o.torso || 0) + d * (0.3 + 0.22 * j) * kin; o.crouch = Math.max(o.crouch, (0.25 + 0.12 * j) * kin); o.bob = (o.bob || 0) + j * 2.2 * kin; o.tilt = d * (0.15 + 0.25 * j) * kin;
+        o.handL = [g.bx + d * (6 + 3 * j), g.by - 38 + cr + 6 * kin]; g.smk = j > 0.35 ? 'blow' : 'hold';
+      } else if (!walking) { o.tilt = Math.sin(now * 0.02) * 0.1; g.happy = 200; }          // the other one thinks it is hilarious
+    } else if (s.phase === 'tweak') {
+      if (has) {                                       // geeked out of his mind: shaking, head snapping round, hands that will not keep still
+        const kin = Math.min(1, s.t / 500, (s.dur - s.t) / 900);
+        o.bob = (o.bob || 0) + rnd(-1.6, 1.6) * kin; o.lean = (o.lean || 0) + rnd(-0.07, 0.07) * kin; o.tilt = Math.sin(now * 0.045) * 0.3 * kin;
+        if (!walking) { o.aL = 1.3 + Math.sin(now * 0.05) * 0.9 * kin; o.bL = 1.1; o.crouch = Math.max(o.crouch, 0.15 * kin); }
+        g.smk = 'tweak'; hand = [rest[0] + rnd(-1.5, 1.5) * kin, rest[1] + rnd(-1.5, 1.5) * kin];
+      } else if (!walking) o.tilt = -d * 0.05 + Math.sin(now * 0.004) * 0.06;
+    } else if (s.phase === 'meet') {
+      if (has && !walking) { hand = mix(rest, mid, 0.35); }
+    } else if (s.phase === 'pass') {
+      const k = p < 0.5 ? ease(p * 2) : ease((1 - p) * 2);
+      hand = mix(rest, mid, k); o.lean = d * 0.1 * k;
+      mine = has ? p < 0.5 : p >= 0.5;
+    } else if (s.phase === 'finish') {
+      if (has && p < 0.22 && s.kind === 'cart') { const k = p / 0.22; hand = mix(rest, [g.bx - d * 2, g.by - 24], ease(k)); }      // back in the pocket
+      else if (has && p < 0.22) { const k = p / 0.22; hand = [rest[0] + d * 10 * k, rest[1] - 8 * Math.sin(k * Math.PI)]; }       // the flick
+      else if (p > 0.3) { const wb = Math.sin(now * 0.012 + g.id * 2) * 0.2; o.aL = 2.6 + wb; o.aR = 2.6 - wb; o.bL = o.bR = 0.2; o.tilt = -d * 0.2; o.crouch = 0; hand = null; g.smk = p < 0.8 ? 'blow' : 'chill'; }
+      mine = has && p < 0.2;
+    }
+    if (hand) o.handR = hand;
+    if (mine && hand) {
+      if (s.kind === 'cart') {                         // x0,y0 is the mouthpiece: up in the fist, or in his lips with the body hanging down and out
+        const lo0 = [hand[0], hand[1] - 9], lo1 = [hand[0], hand[1] + 4], hi0 = [lips[0] - d * 1, lips[1] + 1], hi1 = [lips[0] + d * 8, lips[1] + 11];
+        const e0 = mix(lo0, hi0, up), e1 = mix(lo1, hi1, up);
+        s.blunt = up > 0.5 ? { x0: lips[0] - d, y0: lips[1] + 1, x1: lips[0] + d * 20, y1: lips[1] + 1, h: d } : { x0: e0[0], y0: e0[1], x1: e1[0], y1: e1[1], h: 0 };
+      } else {
+        const lx = d * 0.45 + (d - d * 0.45) * up, ly = -0.89 + (-0.06 + 0.89) * up, n = Math.hypot(lx, ly) || 1, len = 4 + 9 * s.len;
+        const x0 = hand[0] + (up > 0.5 ? d : 0), y0 = hand[1] - 1;
+        s.blunt = { x0, y0, x1: x0 + lx / n * len, y1: y0 + ly / n * len };
+      }
+    }
+  }
+  function seshNext() { const s = sesh; s.hit++; if (s.hit >= s.hits) seshPhase('finish'); else seshPhase('meet'); }
+  function updateSesh(dt, now) {
+    const s = sesh, a = guys[0], b = guys[1];
+    for (const g of guys) { g.weapon = null; g.cool = 500; g.high = Math.max(0, (g.high || 0) - dt); if (g.hp <= 0 && g.grab < 0 && g.dead > 60) g.dead = 60; }
+    const ready = seshReady(a) && seshReady(b);
+    if (s.phase === 'gather') {
+      s.t += dt; s.blunt = null;
+      if (ready) seshPhase(s.kind === 'cart' ? 'hit' : 'light');
+      else if (s.t > 13000) { seshCarry(a); seshCarry(b); s.t = 11000; }
+      return;
+    }
+    const H = guys[s.holder], O = guys[1 - s.holder], d = H.dir || 1;
+    if (!ready) { if (H.mode === 'rag') s.blunt = { x0: H.X[HR], y0: H.Y[HR], x1: H.X[HR] + d * 2, y1: H.Y[HR] - (4 + 9 * s.len) }; return; }   // somebody got knocked about: wait for him
+    s.t += dt;
+    const p = Math.min(1, s.t / s.dur), m = [H.X[HEAD] + d * 6, H.Y[HEAD] + 3], tip = s.blunt ? [s.blunt.x1, s.blunt.y1] : m;
+    s.glow = 0; s.ghost = null;
+    if (s.lit && fxp.length < 600 && Math.random() < 0.22) fxp.push({ x: tip[0], y: tip[1] - 1, vx: rnd(-0.12, 0.12), vy: -rnd(0.35, 0.7), age: 0, life: rnd(700, 1300), col: '205,205,212', s: 1, g: -0.003 });   // the cherry never stops trailing
+    switch (s.phase) {
+      case 'light':
+        if (s.flame && fxp.length < 600) { fxp.push({ x: s.flame[0] + rnd(-1, 1), y: s.flame[1] + 2, vx: rnd(-0.15, 0.15), vy: -rnd(0.5, 1.1), age: 0, life: rnd(120, 240), col: pick(['255,236,150', '255,160,60', '255,255,255']), s: 1, g: -0.02 }); if (p > 0.45) { s.lit = true; s.glow = 0.7; } }
+        if (p >= 1) { s.flame = null; s.lit = true; s.len0 = s.len; seshPhase('hit'); }
+        break;
+      case 'hit':
+        if (s.kind === 'cart') { if (p > (s.blink ? 0.07 : 0.25)) s.glow = s.blink && p > 0.84 ? (((now / 85) | 0) % 2 ? 1 : 0.01) : 0.85; }        // the light holds, then blinks: that is the blinker
+        else if (p > 0.25) { s.glow = 0.75 + Math.sin(now * 0.03) * 0.25; s.len = s.len0 - (0.86 / s.hits) * ((p - 0.25) / 0.75); s.ash = Math.min(3, s.ash + dt * 0.0016); }
+        if (p >= 1) { H.high = 1e9; seshPhase('hold'); }
+        break;
+      case 'hold':
+        if (s.kind === 'blunt' && s.hit % 2 === 1 && p > 0.6 && !s.done) {      // ash off the end
+          s.done = true;
+          for (let k = 0; k < 7; k++) fxp.push({ x: tip[0] + rnd(-1, 1), y: tip[1], vx: rnd(-0.5, 0.5), vy: rnd(-0.2, 0.3), age: 0, life: rnd(900, 1500), col: pick(['150,150,152', '190,190,192', '110,110,112']), s: 1, g: 0.11 });
+          fxp.push({ x: tip[0], y: tip[1], vx: d * 0.6, vy: -0.6, age: 0, life: 420, col: '255,150,60', s: 1, g: 0.12 }); s.ash = 0;
+        }
+        if (p >= 1) seshPhase('exhale');
+        break;
+      case 'exhale': {
+        const tr = s.trick, big = s.kind === 'cart' && s.blink;
+        for (let rp = 0; rp < (big ? 2 : 1); rp++)
+        if (tr === 'cloud') { if (p < 0.6 && Math.random() < 0.8) smoke(m[0], m[1], d * rnd(1.1, 2.4), rnd(-0.75, -0.05), rnd(1, 2.6), rnd(900, 1800)); }
+        else if (tr === 'up') { if (p > 0.08 && p < 0.62) smoke(m[0], m[1] - 2, d * rnd(0.1, 0.6), -rnd(1.8, 3), rnd(1, 2.2), rnd(900, 1700)); }                // a column straight at the ceiling
+        else if (tr === 'dragon') { if (p < 0.55) { smoke(m[0], m[1], d * rnd(1.6, 2.6), -rnd(0.8, 1.3), rnd(1, 2), rnd(700, 1300)); smoke(m[0], m[1], d * rnd(1.6, 2.6), rnd(0.15, 0.45), rnd(1, 2), rnd(700, 1300)); } }
+        else if (tr === 'french') {                    // up from the mouth along the face, breathed back in, then let go
+          if (p < 0.42) smoke(m[0] + d, m[1], d * 0.12, -rnd(0.8, 1.2), 1, rnd(260, 420));
+          else if (p > 0.55 && p < 0.9 && Math.random() < 0.7) smoke(m[0], m[1] - 3, d * rnd(0.8, 1.7), rnd(-0.5, -0.1), rnd(1, 2), rnd(800, 1400));
+        } else if (tr === 'rings') {
+          const at = [0.06, 0.3, 0.54];
+          if (s.emit < 3 && p > at[s.emit]) { fxp.push({ sring: true, x: m[0] + d * 3, y: m[1], vx: d * (0.85 - s.emit * 0.12), age: 0, life: 2400 }); smoke(m[0], m[1], d * 0.6, -0.1, 1, 300); s.emit++; }
+          else if (big && p > 0.7 && p < 0.95) smoke(m[0], m[1], d * rnd(1, 2.2), rnd(-0.7, -0.1), rnd(1, 2.4), rnd(900, 1600));
+        } else if (tr === 'ghost') {                   // a ball pushed out, left hanging in front of him, then snatched back in and blown off
+          if (p < 0.6) {
+            const out = p < 0.2 ? ease(p / 0.2) : p < 0.45 ? 1 : 1 - ease((p - 0.45) / 0.15);
+            if (rp === 0) s.ghost = { x: m[0] + d * (5 + 13 * out), y: m[1] - 1 - 3 * out + Math.sin(now * 0.008) * 1.2, r: p < 0.45 ? 2 + out * (big ? 4 : 3) : 1 + out * 4, d };
+          } else if (p > 0.66 && p < 0.95 && Math.random() < 0.7) smoke(m[0], m[1], d * rnd(0.9, 2), rnd(-0.9, -0.2), rnd(1, 2.2), rnd(800, 1400));
+        }
+        if (p >= 1) { if (big) seshPhase('cough'); else seshNext(); }
+        break;
+      }
+      case 'cough':                                    // what is left of it comes out a cough at a time
+        if (s.emit < Math.floor(s.t / 370)) { s.emit++; for (let k = 0; k < 3; k++) smoke(m[0], m[1], d * rnd(1.2, 2.6), rnd(-0.5, 0.5), rnd(1, 1.8), rnd(350, 700)); }
+        if (p >= 1) { if (Math.random() < 0.45) seshPhase('tweak'); else seshNext(); }
+        break;
+      case 'tweak':
+        if (fxp.length < 600 && Math.random() < 0.12) fxp.push({ x: H.X[HEAD] + rnd(-7, 7), y: H.Y[HEAD] - 4, vx: rnd(-0.6, 0.6), vy: -rnd(0.2, 0.9), age: 0, life: rnd(400, 700), col: '127,216,255', s: 1, g: 0.09 });   // sweat flying off him
+        if (p >= 1) seshNext();
+        break;
+      case 'meet':                                     // both walk in; the hand-off starts when they are there
+        if ((Math.abs(H.bx - (s.cx + seshSide(H) * SESH_MEET)) < 2 && Math.abs(O.bx - (s.cx + seshSide(O) * SESH_MEET)) < 2) || p >= 1) seshPhase('pass');
+        break;
+      case 'pass':
+        if (p >= 1) { s.holder = 1 - s.holder; s.len0 = s.len; for (const g of guys) { g.mood = 'stroll'; g.roam = rnd(4, 50); g.moodT = rnd(1800, 3000); g.moodAt = 0; } seshPhase('hit'); }
+        break;
+      case 'finish':
+        if (p > 0.2 && !s.done && s.kind === 'cart') s.done = true;
+        if (p > 0.2 && !s.done) {                         // the roach goes flying, still glowing
+          s.done = true; s.lit = false;
+          fxp.push({ x: tip[0], y: tip[1], vx: d * 3.2, vy: -3, age: 0, life: 1500, col: '255,140,50', s: 2, g: 0.16 });
+          for (let k = 0; k < 6; k++) fxp.push({ x: tip[0], y: tip[1], vx: d * rnd(0.5, 2.4), vy: -rnd(0.5, 2.5), age: 0, life: rnd(300, 600), col: pick(['255,236,150', '255,160,60']), s: 1, g: 0.14 });
+        }
+        if (p > 0.2) s.blunt = null;
+        if (p > 0.35 && p < 0.8 && Math.random() < 0.5) for (const g of guys) { const dd = g.dir || 1; smoke(g.X[HEAD] + dd * 6, g.Y[HEAD] + 3, dd * rnd(0.4, 1.4), -rnd(0.5, 1.2), rnd(1, 2.4), rnd(900, 1700)); }
+        if (p >= 1) endSesh();
+        break;
+    }
+  }
+  // The gold cart, drawn along its own axis: black mouthpiece, clear tank with oil in it, mirror-gold body
+  // with a bright edge and a dark one, a seam, and the light at the bottom.
+  // The gold cart as a pixel sprite: square 2px dots snapped to the screen, never turned or smoothed.
+  // Top row is the mouthpiece. It is drawn standing up in the fist, or lying flat when it is in his lips.
+  const CART = ['.mmm.', '.nmm.', 'rrrrr', 'HgpgD', 'HopoD', 'sssss', 'HYYyD', 'HYtyD', 'HYYyD', 'HYtyD', 'DyLyD'];
+  const CART_COL = { n: '#6a6257', m: '#1b1814', r: '#fff6c9', g: '#f6ecc0', p: '#8d8f96', o: '#e89a12', s: '#7a4f05', H: '#fff4b0', Y: '#ffcf33', y: '#eaa50d', D: '#9c6405', t: '#8b8676' };
+  function drawCart(bl, glow) {
+    const U = 2, lit = glow > 0.05, flat = bl.h || 0, x0 = Math.round(bl.x0), y0 = Math.round(bl.y0), down = bl.y1 >= bl.y0 ? 1 : -1;
+    const at = (r, c) => flat ? [flat > 0 ? x0 + r * U : x0 - (r + 1) * U, y0 + (c - 2) * U] : [x0 + (c - 2) * U, down > 0 ? y0 + r * U : y0 - (r + 1) * U];
+    ctx.fillStyle = '#000';
+    for (let r = 0; r < CART.length; r++) for (let c = 0; c < 5; c++) if (CART[r][c] !== '.') { const q = at(r, c); ctx.fillRect(q[0] - 1, q[1] - 1, U + 2, U + 2); }
+    for (let r = 0; r < CART.length; r++) for (let c = 0; c < 5; c++) {
+      const ch = CART[r][c]; if (ch === '.') continue;
+      ctx.fillStyle = ch === 'L' ? (lit ? '#fff' : '#4a3204') : lit && ch === 'o' ? '#ffc94a' : lit && ch === 'g' ? '#fffbe0' : CART_COL[ch];
+      const q = at(r, c); ctx.fillRect(q[0], q[1], U, U);
+    }
+    if (lit) {                                         // the light at the bottom throws a small square glow
+      const q = at(CART.length, 2), e = at(CART.length - 1, 2);
+      ctx.fillStyle = `rgba(255,248,205,${0.55 * glow})`; ctx.fillRect(q[0], q[1], U, U);
+      ctx.fillStyle = `rgba(255,248,205,${0.22 * glow})`; ctx.fillRect(Math.min(q[0], e[0]) - U, Math.min(q[1], e[1]) - U, U * 3 + (flat ? U : 0), U * 3 + (flat ? 0 : U));
+    }
+  }
+  // the room filling up: slow, soft, wide banks of it around them that only thin out long after
+  function drawFog(now) {
+    if (fog < 0.02) return;
+    for (let i = 0; i < 16; i++) {                    // every bank is a few rings inside each other, so it has no edge
+      const x = fogX + Math.sin(now * 0.00021 + i * 2.1) * (40 + i * 9), y = fogY - 4 + Math.cos(now * 0.00029 + i * 1.3) * 24 - (i % 5) * 6, r = 7 + (i * 5) % 9;
+      ctx.fillStyle = `rgba(206,206,214,${0.016 * fog})`;
+      for (let q = 0; q < 4; q++) pdisc(x, y, Math.max(1, Math.round(r * (1 - q * 0.22))));
+    }
+  }
+  function drawSesh(now) {
+    const s = sesh, bl = s.blunt;
+    if (s.ghost) {                                     // the ghost: a soft ball of smoke with a brighter heart
+      const gq = s.ghost, r = Math.max(1, Math.round(gq.r));
+      ctx.fillStyle = 'rgba(214,214,222,.3)'; pdisc(gq.x + Math.sin(now * 0.011) * 1.5, gq.y - 1, r + 1);
+      ctx.fillStyle = 'rgba(226,226,232,.5)'; pdisc(gq.x, gq.y, r);
+      ctx.fillStyle = 'rgba(246,246,250,.55)'; pdisc(gq.x - gq.d, gq.y + 1, Math.max(1, r - 2));
+    }
+    if (!bl || s.phase === 'gather') return;
+    if (s.kind === 'cart') { drawCart(bl, s.glow); return; }
+    const dx = bl.x1 - bl.x0, dy = bl.y1 - bl.y0, n = Math.max(2, Math.round(Math.hypot(dx, dy) / C)), ashN = s.lit ? Math.round(s.ash) : 0;
+    ctx.fillStyle = '#000'; pline(bl.x0, bl.y0, bl.x1, bl.y1, 5);
+    for (let q = 0; q <= n; q++) {                     // the wrap: dark leaf with a lighter spiral, fat all the way down
+      const x = bl.x0 + dx * q / n, y = bl.y0 + dy * q / n, end = n - q;
+      ctx.fillStyle = s.lit && end < ashN ? (end % 2 ? '#8f8f92' : '#b9b9bd') : q % 3 === 1 ? '#9a7445' : '#6b4a2b';
+      pbox(cell(x) - 1, cell(y) - 1, 3, 3);
+    }
+    if (s.lit) {                                       // the cherry
+      const cx = bl.x1, cy = bl.y1, hot = s.glow > 0;
+      if (hot) { ctx.fillStyle = `rgba(255,120,40,${0.22 + 0.2 * s.glow})`; pdisc(cx, cy, 3); }
+      ctx.fillStyle = hot ? '#ffd65a' : '#d2501e'; pbox(cell(cx) - 1, cell(cy) - 1, 3, 3);
+      if (hot) { ctx.fillStyle = '#fff'; pbox(cell(cx), cell(cy), 1, 1); }
+    }
+    if (s.flame) {                                     // the lighter
+      const fx = cell(s.flame[0]), fy = cell(s.flame[1]), fl = ((now / 60) | 0) % 2;
+      ctx.fillStyle = '#000'; pbox(fx - 1, fy + 2, 3, 5); ctx.fillStyle = '#c8d0dc'; pbox(fx, fy + 3, 1, 3);
+      ctx.fillStyle = '#ff9a3c'; pbox(fx, fy - 1 - fl, 1, 3 + fl); ctx.fillStyle = '#ffe9a3'; pbox(fx, fy, 1, 2);
+    }
   }
 
   // ---------------------------------------------------------------- frame
@@ -1227,7 +1719,7 @@
   function drawGuy(g, now) {
     const X = g.X, Y = g.Y, rag = g.mode === 'rag', d = g.dir;
     if (g.wing > 0.05) wings(g, now);
-    drawCape(g);
+
     const seg = (a, b, t) => pline(X[a], Y[a], X[b], Y[b], t);
     const hx = X[HEAD], hy = Y[HEAD];
     if (g.armor > 0 && g.hp > 0) {                    // potion shield: a blue skin over him, brighter the fuller it is
@@ -1244,7 +1736,7 @@
     pdisc(hx, hy, 4);
     // weapon sits between the body and the near arm
     const sipping = !rag && g.act === 'sip' && g.sip, w = sipping ? null : g.weapon;
-    if (!sipping && ((w && w.type === 'katana') || g.swingT > 0 || (!w && g.hp > 0 && !rag))) { // blade carries on from the forearm
+    if (!sipping && ((w && w.type === 'katana') || g.swingT > 0 || (!w && g.hp > 0 && !rag && !sesh && !peace()))) { // blade carries on from the forearm
       const ux = X[HR] - X[ER], uy = Y[HR] - Y[ER], ul = Math.hypot(ux, uy) || 1, x1 = X[HR] + ux / ul * 24, y1 = Y[HR] + uy / ul * 24;
       ctx.fillStyle = '#000'; pline(X[HR], Y[HR], x1, y1, 3);
       ctx.fillStyle = g.swingT > 0 ? BLADE[g.blade][1] : '#eef2fa'; pline(X[HR] + ux / ul * 4, Y[HR] + uy / ul * 4, x1, y1, 1);
@@ -1277,19 +1769,25 @@
     const hc = cell(hx), hr = cell(hy), fd = rag ? 0 : d, en = foe(g), ko = g.hp <= 0;
     ctx.fillStyle = g.band; pbox(hc - 4, hr - 3, 9, 1);
     const atk = !ko && (g.swingT > 0 || g.flash > 0 || g.throwT > 0 || g.act === 'dash' || g.act === 'beam' || g.act === 'flurry' || g.aimOn);
-    const ouch = !ko && g.hurt > 0, scared = !ko && !ouch && (rag || g.act === 'wall' && false), glad = !ko && !ouch && (g.happy > 0 || g.act === 'cheer');
+    const ouch = !ko && g.hurt > 0, scared = !ko && !ouch && (rag || (!!sesh && g.smk === 'tweak')), glad = !ko && !ouch && (g.happy > 0 || g.act === 'cheer');
     const up = en && !rag ? (en.Y[HEAD] < hy - 50 ? -1 : en.Y[HEAD] > hy + 50 ? 1 : 0) : 0;
     const e1 = hc + fd - 2, e2 = hc + fd + 2, ey = hr - 1 + (up > 0 ? 1 : 0);
     ctx.fillStyle = '#000';
     if (ko) { for (const ex of [e1, e2]) { pbox(ex - 1, hr - 1, 1, 1); pbox(ex + 1, hr - 1, 1, 1); pbox(ex, hr, 1, 1); pbox(ex - 1, hr + 1, 1, 1); pbox(ex + 1, hr + 1, 1, 1); } }  // X X
     else if (ouch) { pbox(e1 - 1, hr - 1, 1, 1); pbox(e1, hr, 1, 1); pbox(e1 - 1, hr + 1, 1, 1); pbox(e2 + 1, hr - 1, 1, 1); pbox(e2, hr, 1, 1); pbox(e2 + 1, hr + 1, 1, 1); }                  // > <
     else if (g.blinkT > 0) { pbox(e1, hr, 1, 1); pbox(e2, hr, 1, 1); }
+    else if ((sesh && g.high > 0 || peace()) && !rag && !scared) { pbox(e1 - 1, hr - 1, 2, 1); pbox(e2, hr - 1, 2, 1); ctx.fillStyle = '#ff6b78'; pbox(e1 - 1, hr, 2, 1); pbox(e2, hr, 2, 1); ctx.fillStyle = '#000'; }   // lids half down, eyes red
     else if (scared) { pbox(e1 - 1, hr - 2, 2, 3); pbox(e2, hr - 2, 2, 3); ctx.fillStyle = '#fff'; pbox(e1, hr - 1, 1, 1); pbox(e2, hr - 1, 1, 1); ctx.fillStyle = '#7fd8ff'; pbox(hc - fd * 4 + (fd ? 0 : 4), hr - 1 + (((now / 120) | 0) % 3), 1, 2); ctx.fillStyle = '#000'; } // wide eyes, sweat drop
     else if (glad) { for (const ex of [e1, e2]) { pbox(ex - 1, hr, 1, 1); pbox(ex, hr - 1, 1, 1); pbox(ex + 1, hr, 1, 1); } }                                                               // ^ ^
     else { pbox(e1, ey + (up < 0 ? -1 : 0), 1, 2); pbox(e2, ey + (up < 0 ? -1 : 0), 1, 2); }
     if (atk && !ouch && !scared) { pbox(e1 - 1, hr - 2, 2, 1); pbox(e1 + 1, hr - 1, 1, 1); pbox(e2, hr - 2, 2, 1); pbox(e2 - 1, hr - 1, 1, 1); }                                               // angry brows
     const mx0 = hc + fd - 1;
-    if (ko) { pbox(mx0, hr + 2, 3, 1); ctx.fillStyle = '#ff4d5e'; pbox(mx0 + 1, hr + 3, 1, 1); }                                   // tongue out
+    const smk = !ko && !rag && !ouch ? (sesh ? g.smk : peace() ? 'chill' : null) : null;
+    if (smk === 'pull') { pbox(mx0 + 1 + fd, hr + 2, 2, 2); ctx.fillStyle = '#c9ccd4'; pbox(hc - fd * 2, hr + 2, 1, 1); }                 // lips tight round it, cheek drawn in
+    else if (smk === 'hold') { pbox(mx0, hr + 2, 3, 1); ctx.fillStyle = '#ffb3ba'; pbox(hc - 3, hr + 1, 1, 2); pbox(hc + 3, hr + 1, 1, 2); }  // shut tight, cheeks full
+    else if (smk === 'blow') { const big = ((now / 110) | 0) % 2; pbox(mx0 + fd, hr + 1, 3, 3 + big); ctx.fillStyle = '#9a9aa2'; pbox(mx0 + fd + 1, hr + 2, 1, 1 + big); }   // an open O with smoke in it
+    else if (smk === 'chill') { pbox(mx0 - 1, hr + 2, 1, 1); pbox(mx0, hr + 3, 3, 1); pbox(mx0 + 3, hr + 2, 1, 1); }                      // easy grin
+    else if (ko) { pbox(mx0, hr + 2, 3, 1); ctx.fillStyle = '#ff4d5e'; pbox(mx0 + 1, hr + 3, 1, 1); }                                   // tongue out
     else if (ouch || scared) pbox(mx0, hr + 2, 2, 2);
     else if (atk && (g.swingT > 0 || g.act === 'beam' || g.act === 'flurry' || g.act === 'dash' || g.throwT > 0)) { pbox(mx0, hr + 2, 3, 2); ctx.fillStyle = '#ff4d5e'; pbox(mx0 + 1, hr + 3, 1, 1); } // shouting
     else if (atk) { pbox(mx0, hr + 2, 3, 1); ctx.fillStyle = '#fff'; pbox(mx0 + 1, hr + 2, 1, 1); }                                // gritted teeth
@@ -1298,7 +1796,6 @@
     if (false && g.dizzy > 0 && !rag) { ctx.fillStyle = '#ffd65a'; for (let k = 0; k < 3; k++) { const a = now * 0.008 + k * 2.09; pbox(cell(hx + Math.cos(a) * 12), cell(hy - 13 + Math.sin(a) * 3), 1, 1); } }
     if (false && g.hp <= 0) { ctx.font = '800 10px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; for (let k = 0; k < 3; k++) { const u = (now * 0.0007 + k / 3) % 1; ctx.fillStyle = `rgba(255,214,90,${0.9 * (1 - u)})`; ctx.fillText('z', Math.round((hx + 8 + u * 12 + k * 2) / C) * C, Math.round((hy - 8 - u * 20) / C) * C); } }
     if (g.shield > 0) { const cxp = (X[NECK] + X[HIP]) / 2, cyp = (Y[HEAD] + Y[HIP]) / 2 + 6, al = Math.min(1, g.shield / 500); for (let k = 0; k < 28; k++) { const a = k * 0.2244 + now * 0.003; ctx.fillStyle = `rgba(${k % 2 ? '120,170,255' : '220,235,255'},${al})`; pbox(cell(cxp + Math.cos(a) * 26), cell(cyp + Math.sin(a) * 36), k % 4 ? 1 : 2, 1); } }
-    if (g.skShow > 0 && g.skill && g.hp > 0) sprite(SK_ICON[g.skill], hx, hy - 24 - (1 - Math.min(1, g.skShow / 300)) * 6, false);
     if (false) {                   // health, only after he has been hit
       const bw = 12, k = Math.ceil(bw * g.hp / 100);
       ctx.fillStyle = '#000'; pbox(hc - 7, hr - 9, bw + 2, 3);
@@ -1332,7 +1829,13 @@
       sg(NECK, HIP); sg(NECK, EL); sg(EL, HL); sg(NECK, ER); sg(ER, HR); sg(HIP, KL); sg(KL, FL); sg(HIP, KR); sg(KR, FR); pdisc(gx[HEAD], gy[HEAD], 4);
     }
     for (const pc of builds) drawBuild(pc, now);
+    for (const fl of flags) drawFlag(fl, now);
+    for (const rt of rites) drawRite(rt, now);
+    for (const g of guys) if (g.castT > 0 && g.mode === 'alive' && g.hidden <= 0) drawCast(g, now);
     for (const g of guys) if (g.hidden <= 0) drawGuy(g, now);
+    for (const sg of sigils) drawSigil(sg, now);
+    if (sesh) drawSesh(now);
+    drawFog(now);
     for (const g of guys) if (g.act === 'beam' && g.beam && g.mode === 'alive') {
       const bm = g.beam;
       if (!bm.on) { ctx.fillStyle = `rgba(${g.rgb},.9)`; pdisc(bm.hx, bm.hy, 2 + ((now / 60) | 0) % 2); ctx.fillStyle = '#fff'; pdisc(bm.hx, bm.hy, 1); continue; }
@@ -1387,6 +1890,14 @@
         const e = k < 0.4 ? k / 0.4 : 1, n = Math.max(3, (Math.hypot(p.x1 - p.x0, p.y1 - p.y0) / 8) | 0);
         for (let q = 0; q <= n * e; q++) { ctx.fillStyle = '#000'; pbox(cell(p.x0 + (p.x1 - p.x0) * q / n) - 1, cell(p.y0 + (p.y1 - p.y0) * q / n) - 1, 3, 3); }
         for (let q = 0; q <= n * e; q++) { ctx.fillStyle = q % 2 ? '#c8d0dc' : '#8e98aa'; pbox(cell(p.x0 + (p.x1 - p.x0) * q / n), cell(p.y0 + (p.y1 - p.y0) * q / n), 1, 1); }
+      } else if (p.sring) {                           // smoke ring: seen side-on, drifting off and opening up
+        const rr = 2 + k * 7, x = p.x + p.vx * p.age * 0.06 * (1 - k * 0.45), y = p.y - k * 16;
+        ctx.fillStyle = `rgba(222,222,228,${0.8 * (1 - k)})`;
+        for (let a = 0; a < 6.283; a += 0.3) pbox(cell(x + Math.cos(a) * rr * 0.42), cell(y + Math.sin(a) * rr), 1, 1);
+      } else if (p.puff && p.sm) {                    // breath smoke: thick as it leaves the mouth, spreading and thinning as it hangs
+        const fade = p.hz ? Math.min(1, k * 8) * (1 - k) * 0.5 : Math.pow(1 - k, 1.4), r = Math.max(1, Math.round(p.r * (0.7 + k * (p.hz ? 1.6 : 2.2))));
+        ctx.fillStyle = `rgba(208,208,216,${(p.hz ? 0.13 : 0.2) * fade})`; pdisc(p.x, p.y, r);
+        if (r > 1 && !p.hz) { ctx.fillStyle = `rgba(238,238,244,${0.14 * fade})`; pdisc(p.x - 1, p.y - 1, r - 1); }
       } else if (p.puff) { ctx.fillStyle = `rgba(96,92,90,${0.75 * (1 - k)})`; pdisc(p.x, p.y, Math.max(1, Math.round(p.r * (0.6 + k * 1.2)))); }
       else if (p.slash) {                             // blade arc: a crescent of pixels that sweeps and fades
         for (let a = -1.25; a <= 1.25; a += 0.12) { const rr = 20 + Math.cos(a) * 6 + k * 8; const px0 = cell(p.x + p.dir * Math.cos(a) * rr - p.dir * 10), py0 = cell(p.y + Math.sin(a + k * 0.8 - 0.4) * 22), al = (1 - k) * (1 - Math.abs(a) / 1.6); ctx.fillStyle = `rgba(${p.col || '255,255,255'},${al * 0.6})`; pbox(px0 - p.dir * 2, py0, 3, 2); ctx.fillStyle = `rgba(255,255,255,${al})`; pbox(px0, py0, Math.abs(a) < 0.6 ? 2 : 1, 1); }
@@ -1436,6 +1947,16 @@
       g.restN = 0; g.ragT = 0;
       if (g.hp > 0 && Math.hypot(mvx, mvy) > 14) say(g, pick(['aaaaah', 'wheee', 'nooo', 'yeet']), 900);
       document.documentElement.classList.remove('stick-grabbing');
+      typed = '';
+      if (seshArmed) { seshArmed = false; if (!sesh) startSesh(g); }
+    }
+  }
+  function onKey(e) {                                 // typed while one of them is in the hand
+    if (!on || !held) { typed = ''; return; }
+    if (e.key && e.key.length === 1) {
+      e.preventDefault(); e.stopPropagation();
+      typed = (typed + e.key.toLowerCase()).slice(-5);
+      if (typed === 'blunt' && !sesh) { seshArmed = true; spark(held.X[HEAD], held.Y[HEAD] - 8, 12, ['120,220,120', '255,255,255'], 2.2, 380); }
     }
   }
   const onClick = (e) => { if (performance.now() - eatClick < 900 && nearest(e.clientX, e.clientY)) { e.preventDefault(); e.stopPropagation(); } };
@@ -1452,7 +1973,7 @@
     document.body.appendChild(cv);
     ctx = cv.getContext('2d');
     guys = [makeGuy(0), makeGuy(1)];
-    blood = []; bullets = []; nades = []; picks = []; fxp = []; stuck = []; ghosts = []; builds = []; rects = rects.filter((r) => r.key !== 'build'); freeze = 0; nextEvent = 9000; nextPick = 900; shake = 0; press = null; held = null;
+    blood = []; bullets = []; nades = []; picks = []; fxp = []; sigils = []; flags = []; rites = []; sesh = null; fog = 0; typed = ''; seshArmed = false; stuck = []; ghosts = []; builds = []; rects = rects.filter((r) => r.key !== 'build'); freeze = 0; nextEvent = 9000; nextPick = 900; shake = 0; press = null; held = null;
     resize(); scan();
     guys.forEach((g, k) => {                          // both drop in from the top
       g.armT = rnd(900, 1800);
@@ -1467,6 +1988,7 @@
     addEventListener('pointerup', onUp, true);
     addEventListener('pointercancel', onUp, true);
     addEventListener('click', onClick, true);
+    addEventListener('keydown', onKey, true);
     addEventListener('scroll', onScroll, true);
     document.addEventListener('visibilitychange', onVis);
     last = 0; raf = requestAnimationFrame(frame);
@@ -1481,10 +2003,11 @@
     removeEventListener('pointerup', onUp, true);
     removeEventListener('pointercancel', onUp, true);
     removeEventListener('click', onClick, true);
+    removeEventListener('keydown', onKey, true);
     removeEventListener('scroll', onScroll, true);
     document.removeEventListener('visibilitychange', onVis);
     document.documentElement.classList.remove('stick-grab', 'stick-grabbing');
-    press = null; held = null; guys = [];
+    press = null; held = null; guys = []; sesh = null;
     if (cv) cv.remove(); cv = ctx = null;
   }
   // The page under them is swapped: they drop to the bottom, then fly back up.
@@ -1502,7 +2025,7 @@
     if (!on) return;
     for (const g of guys) if (g.mode === 'alive' && g.plat && g.hp > 0 && (g.act === 'idle' || g.act === 'walk')) { say(g, pick(['money!', '$$$', 'yesss', 'we eating']), 1400); g.happy = 1800; setAct(g, 'cheer'); }
   }
-  window.stickman = { enable(b) { localStorage.setItem(OFF_KEY, b ? '0' : '1'); if (b) start(); else stop(); }, cheer, fall: pageFall, state: () => ({ guys: guys.map((g) => ({ mode: g.mode, act: g.act, hp: g.hp, armor: Math.round(g.armor), sip: g.sip && g.sip.kind, weapon: g.weapon && g.weapon.type, skill: g.skill, shield: Math.round(g.shield), ammo: g.weapon && g.weapon.ammo, x: Math.round(g.bx), y: Math.round(g.by), kills: g.kills, think: Math.round(g.think), plat: g.plat && [Math.round(g.plat.l), Math.round(g.plat.t), Math.round(g.plat.r)] })), builds: builds.length, edited: builds.filter((b) => b.edited).length, editing: builds.filter((b) => b.edit).length, picks: picks.map((p) => ({ type: p.type, x: Math.round(p.x), y: Math.round(p.y), rest: p.rest })), bullets: bullets.length, nades: nades.length, rects: rects.length }) };
+  window.stickman = { mode(m) { if (MODES.includes(m) && m !== stickMode) { stickMode = m; localStorage.setItem(MODE_KEY, m); if (m === 'fight' && sesh) endSesh(); breakIn = m === 'chill' ? 2500 : rnd(8000, 20000); if (m === 'chill') for (const q of guys) { q.weapon = null; if (q.mode === 'alive') q.think = 100; } } return stickMode; }, sesh(kind) { if (!on || sesh || !guys.length) return; startSesh(guys[0]); if (kind === 'cart' || kind === 'blunt') { sesh.kind = kind; sesh.hits = kind === 'cart' ? 4 : 8; } }, enable(b) { localStorage.setItem(OFF_KEY, b ? '0' : '1'); if (b) start(); else stop(); }, cheer, fall: pageFall, state: () => ({ guys: guys.map((g) => ({ mode: g.mode, act: g.act, hp: g.hp, armor: Math.round(g.armor), sip: g.sip && g.sip.kind, weapon: g.weapon && g.weapon.type, skill: g.skill, shield: Math.round(g.shield), ammo: g.weapon && g.weapon.ammo, hx: Math.round(g.X[HEAD]), hy: Math.round(g.Y[HEAD]), x: Math.round(g.bx), y: Math.round(g.by), kills: g.kills, think: Math.round(g.think), plat: g.plat && [Math.round(g.plat.l), Math.round(g.plat.t), Math.round(g.plat.r)] })), sesh: sesh && { phase: sesh.phase, hit: sesh.hit, holder: sesh.holder, kind: sesh.kind, trick: sesh.trick }, fog, builds: builds.length, edited: builds.filter((b) => b.edited).length, editing: builds.filter((b) => b.edit).length, picks: picks.map((p) => ({ type: p.type, x: Math.round(p.x), y: Math.round(p.y), rest: p.rest })), bullets: bullets.length, nades: nades.length, rects: rects.length }) };
 
   if (typeof window.go === 'function' && !window.go._stick) {
     const og = window.go;
